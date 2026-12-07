@@ -45,10 +45,10 @@ Une nouvelle version s'installe par-dessus l'ancienne, tes catégories sont cons
 
 Tes catégories sont enregistrées dans l'espace privé de l'appli sur ton compte Google Drive (invisible dans ton Drive, inaccessible aux autres applis, rien dans le dépôt public). Toutes tes installations les partagent : classe sur ton PC ou ton téléphone, la TV les récupère à son ouverture.
 
-Pour classer sur PC avec l'appli web (`web/` du dépôt) :
-1. Dans le même projet Google Cloud, **Clients** > **Créer un client** > type **Application Web** > Origines JavaScript autorisées : `http://localhost:8000` > **Créer**, copie l'ID client.
-2. Télécharge le dépôt (**Code** > **Download ZIP**), dézippe, double-clique sur `web/Lancer.bat`.
-3. **Réglages** > colle l'ID client > **Enregistrer** > **Se connecter à YouTube**, puis classe dans **Classer mes abonnements**. Chaque changement est envoyé automatiquement.
+Pour classer sur PC, ouvre simplement **https://pnicolas57.github.io/mytubedesk/** dans ton navigateur (rien à installer). Une seule fois :
+1. Active la page : dépôt GitHub > **Settings** > **Pages** > Source : **GitHub Actions**. Puis onglet **Actions** > **Appli web (GitHub Pages)** > **Run workflow**.
+2. Dans le même projet Google Cloud, **Clients** > **Créer un client** > type **Application Web** > Origines JavaScript autorisées : `https://pnicolas57.github.io` > **Créer**, copie l'ID client (pas besoin du code secret).
+3. Sur la page, **Réglages** > colle cet ID client > **Enregistrer** > **Se connecter à YouTube**, puis classe dans **Classer mes abonnements**. Chaque changement est envoyé automatiquement.
 
 Si tu étais déjà connecté avant la synchro, déconnecte-toi puis reconnecte-toi (Réglages) pour autoriser ce nouvel accès.
 
@@ -68,4 +68,4 @@ Si tu étais déjà connecté avant la synchro, déconnecte-toi puis reconnecte-
 ## Développement
 
 - `app/` : appli Android en Kotlin + Jetpack Compose. Compilation locale : `./gradlew assembleRelease` (identifiants possibles dans `~/.gradle/gradle.properties` : `GOOGLE_CLIENT_ID=…`, `GOOGLE_CLIENT_SECRET=…`).
-- `web/` : premier prototype web (même logique, à lancer avec `web/Lancer.bat`).
+- `web/` : appli web publiée sur GitHub Pages (`web/Lancer.bat` permet aussi de la lancer en local sur http://localhost:8000).
