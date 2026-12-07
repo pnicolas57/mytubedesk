@@ -41,6 +41,8 @@ Sinon, tu peux aussi les saisir dans l'écran **Réglages** de l'appli.
 
 Une nouvelle version s'installe par-dessus l'ancienne, tes catégories sont conservées.
 
+**Mises à jour suivantes, sans Downloader** : l'appli vérifie à son ouverture s'il existe une version plus récente. Si oui, un bouton vert **⬆ Mettre à jour** apparaît en haut (et dans **Réglages** > **Mise à jour**). La première fois, Fire OS demande d'autoriser MyTubeDesk à installer des applis : active-la puis appuie sur Retour, la mise à jour reprend toute seule. Si l'écran ne s'ouvre pas : **Paramètres** > **Ma Fire TV** > **Options pour les développeurs** > **Installer des applis inconnues** > active **MyTubeDesk**.
+
 ## 4. Classer depuis ton PC (synchronisation)
 
 Tes catégories sont enregistrées dans l'espace privé de l'appli sur ton compte Google Drive (invisible dans ton Drive, inaccessible aux autres applis, rien dans le dépôt public). Toutes tes installations les partagent : classe sur ton PC ou ton téléphone, la TV les récupère à son ouverture.

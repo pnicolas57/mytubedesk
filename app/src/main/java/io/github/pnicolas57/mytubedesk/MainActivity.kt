@@ -224,6 +224,9 @@ fun TopBar(m: AppModel) {
         Pill("Vidéos", { m.openVideos() }, selected = m.screen == Screen.Videos)
         Pill("Classer", { m.screen = Screen.Classify }, selected = m.screen == Screen.Classify)
         Pill("Réglages", { m.screen = Screen.Settings }, selected = m.screen == Screen.Settings)
+        m.update?.let { u ->
+            Pill("⬆ Mettre à jour (${u.versionName})", { m.screen = Screen.Settings; m.startUpdate() }, selected = true, selectedColor = Ok)
+        }
     }
 }
 
@@ -504,8 +507,25 @@ fun SettingsScreen(m: AppModel) {
                     if (m.loggedIn) Pill("Se déconnecter", { m.logout() })
                     Pill("Vider le cache des vidéos", { m.clearCache() })
                 }
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                Text("Mise à jour", fontWeight = FontWeight.Bold)
+                Text("Version installée : ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 13.sp)
+                m.updateStatus?.let { Text(it, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                m.updateProgress?.let { p ->
+                    LinearProgressIndicator(
+                        progress = { p }, color = Accent, trackColor = Panel2,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
-                Text("Version ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val u = m.update
+                    if (u != null) Pill("Installer la version ${u.versionName}", { m.startUpdate() }, selected = true, selectedColor = Ok)
+                    Pill("Rechercher une mise à jour", { m.checkUpdate() })
+                }
             }
         }
     }
