@@ -13,6 +13,10 @@ data class Video(
     val thumb: String,
     val channel: String,
     val channelId: String,
+    /** "live" (en direct), "upcoming" (programmé) ou null. */
+    val live: String? = null,
+    /** Début prévu d'un live programmé (ms), 0 si inconnu. */
+    val start: Long = 0,
 )
 data class CachedVideos(val time: Long, val items: List<Video>, val count: Int = 15)
 
@@ -55,6 +59,9 @@ class Store(context: Context) {
         get() = p.getLong("updatedAt", 0)
         set(v) = p.edit().putLong("updatedAt", v).apply()
 
+    var liveOnly: Boolean
+        get() = p.getBoolean("liveOnly", false)
+        set(v) = p.edit().putBoolean("liveOnly", v).apply()
     var days: Int
         get() = p.getInt("days", 7)
         set(v) = p.edit().putInt("days", v).apply()
@@ -98,6 +105,7 @@ class Store(context: Context) {
                 Video(
                     it.getString("id"), it.getString("title"), it.getLong("date"),
                     it.optString("thumb"), it.optString("ch"), it.optString("chId"),
+                    it.optString("live").ifBlank { null }, it.optLong("start", 0),
                 )
             })
         }
@@ -110,6 +118,7 @@ class Store(context: Context) {
                     put(
                         JSONObject().put("id", it.id).put("title", it.title).put("date", it.date)
                             .put("thumb", it.thumb).put("ch", it.channel).put("chId", it.channelId)
+                            .put("live", it.live ?: "").put("start", it.start)
                     )
                 }
             }))

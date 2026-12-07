@@ -29,6 +29,10 @@
   .card img { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:10px; background:#222; }
   .card .t { font-weight:600; margin:8px 0 4px; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
   .card .m { font-size:13px; color:var(--muted); }
+  .card .thumb { position:relative; }
+  .badge { position:absolute; left:8px; bottom:8px; font-size:12px; font-weight:700; padding:2px 7px; border-radius:4px; background:rgba(0,0,0,.8); color:#fff; }
+  .badge.live { background:var(--accent); }
+  button.live.active { background:var(--accent); border-color:var(--accent); color:#fff; }
   .chan { display:flex; align-items:center; gap:12px; padding:10px; border-bottom:1px solid #262626; }
   .chan img { width:40px; height:40px; border-radius:50%; background:#333; }
   .chan .name { width:260px; flex-shrink:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -83,6 +87,7 @@ const state = {
   videoCache: LS.get("videoCache", {}),      // {channelId: {t, items}}
   currentCat: LS.get("currentCat", null),
   days: LS.get("days", 7),
+  liveOnly: LS.get("liveOnly", false),
   updatedAt: LS.get("updatedAt", 0),          // dernière modif des catégories (synchro)
   syncStatus: "",
   filter: "", onlyUnclassified: false,
@@ -165,7 +170,7 @@ async function loadSubscriptions() {
   state.loading = false; render();
 }
 
-async function channelVideos(chId, force) {
+async function channelVideos(chId, force, fresh) {
   const c = state.videoCache[chId];
   if (!force && cacheOk(c)) return c.items;
   const n = perChannel();
@@ -186,7 +191,27 @@ async function channelVideos(chId, force) {
     if (e.status !== 404) throw e; // chaîne sans vidéos publiques
   }
   state.videoCache[chId] = { t: Date.now(), n, items };
+  fresh?.push(chId);
   return items;
+}
+
+// ---------- Lives : statut (en direct / programmé) des vidéos les plus récentes ----------
+const LIVE_CHECK = 5; // vidéos vérifiées par chaîne (un live en cours ou programmé est en tête de liste)
+async function checkLives(chIds) {
+  const vids = chIds.flatMap(ch => (state.videoCache[ch]?.items || []).slice(0, LIVE_CHECK));
+  const byId = new Map(vids.map(v => [v.id, v]));
+  const ids = [...byId.keys()];
+  for (let i = 0; i < ids.length; i += 50) { // 1 unité de quota par lot de 50 vidéos
+    const j = await api("videos", { part: "snippet,liveStreamingDetails", id: ids.slice(i, i + 50).join(","),
+      fields: "items(id,snippet/liveBroadcastContent,liveStreamingDetails(actualStartTime,scheduledStartTime))" });
+    for (const it of j.items || []) {
+      const v = byId.get(it.id); if (!v) continue;
+      const kind = it.snippet?.liveBroadcastContent, d = it.liveStreamingDetails || {};
+      delete v.live; delete v.start;
+      if (kind === "live") { v.live = "live"; if (d.actualStartTime) v.date = d.actualStartTime; }
+      else if (kind === "upcoming") { v.live = "upcoming"; v.start = d.scheduledStartTime || ""; }
+    }
+  }
 }
 
 async function loadCategoryVideos(force) {
@@ -197,9 +222,10 @@ async function loadCategoryVideos(force) {
   if (needFetch && !loggedIn()) return login(() => loadCategoryVideos(force));
   if (needFetch) { state.loading = `Chargement des vidéos de ${chans.length} chaîne(s)…`; render(); }
   try {
-    const queue = [...chans];
-    const worker = async () => { while (queue.length) await channelVideos(queue.shift(), force); };
+    const queue = [...chans], fresh = [];
+    const worker = async () => { while (queue.length) await channelVideos(queue.shift(), force, fresh); };
     await Promise.all(Array.from({ length: 6 }, worker));
+    if (fresh.length) await checkLives(fresh);
     pruneCache();
     LS.set("videoCache", state.videoCache);
     state.error = "";
@@ -351,7 +377,17 @@ function relDate(iso) {
   const d = Math.round(s / 86400); return `il y a ${d} jour${d > 1 ? "s" : ""}`;
 }
 
+function startDate(iso) {
+  return iso ? new Date(iso).toLocaleString("fr-FR", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+}
+function videoMeta(v) {
+  if (v.live === "live") return "en direct depuis " + relDate(v.date).replace("il y a ", "");
+  if (v.live === "upcoming") return v.start ? "début " + startDate(v.start) : "programmé";
+  return relDate(v.date);
+}
+
 function render() {
+  LS.set("liveOnly", state.liveOnly);
   LS.set("view", state.view); LS.set("currentCat", state.currentCat); LS.set("days", state.days);
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("active", b.dataset.view === state.view));
   $("#loginBtn").textContent = loggedIn() ? "Se déconnecter" : "Se connecter à YouTube";
@@ -372,30 +408,37 @@ function renderVideos() {
   if (!state.categories.some(c => c.id === state.currentCat)) state.currentCat = state.categories[0].id;
   const chans = channelsOf(state.currentCat);
   const since = state.days ? Date.now() - state.days * 86400000 : 0;
-  const vids = chans.flatMap(ch => state.videoCache[ch]?.items || [])
-    .filter(v => new Date(v.date) >= since)
-    .sort((a, b) => new Date(b.date) - new Date(a.date));
+  const all = chans.flatMap(ch => state.videoCache[ch]?.items || []);
+  const byDate = (a, b) => new Date(b.date) - new Date(a.date);
+  const lives = all.filter(v => v.live === "live").sort(byDate);
+  const upcoming = all.filter(v => v.live === "upcoming").sort((a, b) => new Date(a.start || 0) - new Date(b.start || 0));
+  const nLive = lives.length + upcoming.length;
+  // Les lives passent toujours le filtre de période ; en mode Live : en direct d'abord, puis programmés.
+  const vids = state.liveOnly ? [...lives, ...upcoming]
+    : [...lives, ...all.filter(v => v.live !== "live" && (v.live === "upcoming" || new Date(v.date) >= since)).sort(byDate)];
   el.innerHTML = `
     <div class="tabs">${state.categories.map(c =>
       `<button data-cat="${c.id}" class="${c.id === state.currentCat ? "active" : ""}">${esc(c.name)} <span class="muted">${channelsOf(c.id).length}</span></button>`).join("")}</div>
     <div class="row">
       <label class="muted">Publiées depuis</label>
       <select id="days">${PERIODS.map(([d, l]) => `<option value="${d}" ${d == state.days ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button id="liveBtn" class="live ${state.liveOnly ? "active" : ""}" title="N'afficher que les lives en cours et programmés">● Live${nLive ? " (" + nLive + ")" : ""}</button>
       <button id="refresh">Actualiser</button>
       <span class="muted">${vids.length} vidéo(s) · ${chans.length} chaîne(s)</span>
     </div>
     ${!chans.length ? `<p class="muted">Aucune chaîne dans cette catégorie pour l'instant.</p>` :
-      !vids.length && !state.loading ? `<p class="muted">Aucune vidéo sur cette période.</p>` : ""}
+      !vids.length && !state.loading ? `<p class="muted">${state.liveOnly ? "Aucun live en cours ou programmé dans cette catégorie." : "Aucune vidéo sur cette période."}</p>` : ""}
     ${perChannel() === 50 && chans.length ? `<p class="muted">Au plus les 50 dernières vidéos de chaque chaîne.</p>` : ""}
     <div class="grid">${vids.map(v => `
       <div class="card"><a href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener">
-        <img loading="lazy" src="${esc(v.thumb)}" alt="">
+        <div class="thumb"><img loading="lazy" src="${esc(v.thumb)}" alt="">${v.live === "live" ? `<span class="badge live">EN DIRECT</span>` : v.live === "upcoming" ? `<span class="badge">PROGRAMMÉ</span>` : ""}</div>
         <div class="t">${esc(v.title)}</div>
-        <div class="m">${esc(v.ch)} · ${relDate(v.date)}</div>
+        <div class="m">${esc(v.ch)} · ${esc(videoMeta(v))}</div>
       </a></div>`).join("")}</div>`;
   el.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { state.currentCat = b.dataset.cat; render(); loadCategoryVideos(false); });
   $("#days").onchange = (e) => { state.days = +e.target.value; render(); loadCategoryVideos(false); };
   $("#refresh").onclick = () => loadCategoryVideos(true);
+  $("#liveBtn").onclick = () => { state.liveOnly = !state.liveOnly; render(); };
 }
 
 function renderClassify() {
