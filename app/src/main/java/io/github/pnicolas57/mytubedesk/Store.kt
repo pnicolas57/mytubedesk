@@ -27,6 +27,14 @@ class Store(context: Context) {
         get() = p.getString("clientSecret", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.GOOGLE_CLIENT_SECRET
         set(v) = p.edit().putString("clientSecret", v.trim()).apply()
 
+    fun clientIdStatus() = status("clientId", BuildConfig.GOOGLE_CLIENT_ID)
+    fun clientSecretStatus() = status("clientSecret", BuildConfig.GOOGLE_CLIENT_SECRET)
+    private fun status(key: String, builtIn: String) = when {
+        !p.getString(key, null).isNullOrBlank() -> "enregistré sur cet appareil"
+        builtIn.isNotBlank() -> "intégré à l'appli"
+        else -> "non renseigné"
+    }
+
     var refreshToken: String?
         get() = p.getString("refreshToken", null)
         set(v) = p.edit().putString("refreshToken", v).apply()

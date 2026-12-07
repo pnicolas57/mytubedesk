@@ -60,7 +60,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Connexion ----------
     fun saveClient(id: String, secret: String) {
-        store.clientId = id; store.clientSecret = secret
+        // Champ laissé vide : on garde la valeur actuelle.
+        if (id.isNotBlank()) store.clientId = id
+        if (secret.isNotBlank()) store.clientSecret = secret
         hasClient = store.clientId.isNotBlank() && store.clientSecret.isNotBlank()
         error = null
     }
