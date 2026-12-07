@@ -38,6 +38,8 @@ jobs:
         with:
           context: web
           platforms: linux/arm64
+          build-args: |
+            GOOGLE_WEB_CLIENT_ID=${{ secrets.GOOGLE_WEB_CLIENT_ID }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
