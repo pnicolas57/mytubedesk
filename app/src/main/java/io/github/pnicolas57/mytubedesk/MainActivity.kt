@@ -7,7 +7,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.app.UiModeManager
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
@@ -27,17 +29,22 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,6 +112,78 @@ fun Banner(text: String, error: Boolean) {
             .background(if (error) Color(0xFF2A1616) else Color(0xFF2A2216), RoundedCornerShape(10.dp))
             .padding(12.dp),
     )
+}
+
+/** Vrai sur Fire TV / Android TV. */
+fun isTv(ctx: Context): Boolean {
+    val ui = ctx.getSystemService(Context.UI_MODE_SERVICE) as UiModeManager
+    return ui.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+        ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+        ctx.packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+}
+
+/**
+ * Champ texte. Sur téléphone : champ classique.
+ * Sur TV : un bouton qui affiche la valeur ; le clavier ne s'ouvre qu'après un appui sur OK,
+ * dans une petite fenêtre, pour que la télécommande puisse passer dessus sans s'arrêter.
+ */
+@Composable
+fun TextInput(
+    value: String,
+    onChange: (String) -> Unit,
+    hint: String,
+    modifier: Modifier = Modifier,
+    label: Boolean = false,
+    onSubmit: ((String) -> Unit)? = null,
+) {
+    val ctx = LocalContext.current
+    val tv = remember { isTv(ctx) }
+    if (!tv) {
+        OutlinedTextField(
+            value, onChange, singleLine = true, modifier = modifier,
+            label = if (label) ({ Text(hint) }) else null,
+            placeholder = if (label) null else ({ Text(hint) }),
+            keyboardOptions = KeyboardOptions(imeAction = if (onSubmit != null) ImeAction.Done else ImeAction.Default),
+            keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke(value) }),
+        )
+        return
+    }
+    var editing by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    Surface(
+        onClick = { editing = true },
+        shape = RoundedCornerShape(8.dp),
+        color = Panel2,
+        border = BorderStroke(2.dp, if (focused) Accent else Color(0xFF3A3A3A)),
+        modifier = modifier.widthIn(min = 220.dp).onFocusChanged { focused = it.isFocused },
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            if (label && value.isNotEmpty()) Text(hint, color = Muted, fontSize = 12.sp)
+            Text(
+                value.ifEmpty { "✎  $hint" }, color = if (value.isEmpty()) Muted else Color.White,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+    if (editing) {
+        var text by remember { mutableStateOf(value) }
+        val fr = remember { FocusRequester() }
+        val confirm = { onChange(text); onSubmit?.invoke(text); editing = false }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(hint) },
+            text = {
+                OutlinedTextField(
+                    text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(fr),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { confirm() }),
+                )
+            },
+            confirmButton = { TextButton({ confirm() }) { Text("OK") } },
+            dismissButton = { TextButton({ editing = false }) { Text("Annuler") } },
+        )
+        LaunchedEffect(Unit) { fr.requestFocus() }
+    }
 }
 
 // ---------- Application ----------
@@ -306,10 +385,10 @@ fun ClassifyScreen(m: AppModel) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        newCat, { newCat = it }, singleLine = true,
-                        placeholder = { Text("Nouvelle catégorie (ex. Échecs)") },
+                    TextInput(
+                        newCat, { newCat = it }, "Nouvelle catégorie (ex. Échecs)",
                         modifier = Modifier.weight(1f),
+                        onSubmit = { m.addCategory(it); newCat = "" },
                     )
                     Pill("Ajouter", { m.addCategory(newCat); newCat = "" }, selected = true, selectedColor = Accent)
                 }
@@ -320,7 +399,7 @@ fun ClassifyScreen(m: AppModel) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Rechercher une chaîne…") })
+                TextInput(query, { query = it }, "Rechercher une chaîne…")
                 Pill("Non classées ($unclassified)", { onlyUnclassified = !onlyUnclassified }, selected = onlyUnclassified, small = true)
                 Pill(if (m.subs.isEmpty()) "Charger mes abonnements" else "Recharger", { m.loadSubscriptions() }, small = true)
                 if (m.subs.isNotEmpty()) Text("${m.subs.size} abonnements", color = Muted, fontSize = 13.sp)
@@ -395,9 +474,9 @@ fun SettingsScreen(m: AppModel) {
                     color = Muted, fontSize = 13.sp,
                 )
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(id, { id = it }, singleLine = true, label = { Text("ID client") }, modifier = Modifier.fillMaxWidth())
+                TextInput(id, { id = it }, "ID client", Modifier.fillMaxWidth(), label = true)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(secret, { secret = it }, singleLine = true, label = { Text("Code secret du client") }, modifier = Modifier.fillMaxWidth())
+                TextInput(secret, { secret = it }, "Code secret du client", Modifier.fillMaxWidth(), label = true)
                 Spacer(Modifier.height(8.dp))
                 Pill("Enregistrer", {
                     m.saveClient(id, secret)
