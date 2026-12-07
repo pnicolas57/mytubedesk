@@ -71,9 +71,12 @@ const LS = {
   set(k, v) { localStorage.setItem("yc." + k, JSON.stringify(v)); },
   del(k) { localStorage.removeItem("yc." + k); }
 };
+// ID client OAuth "Application Web" injecté au build par GitHub Actions (secret GOOGLE_WEB_CLIENT_ID),
+// comme GOOGLE_CLIENT_ID pour l'appli Android. Si absent (lancement local), on utilise celui des Réglages.
+const BUILT_IN_CLIENT_ID = (v => /\.apps\.googleusercontent\.com$/.test(v) ? v : "")("__GOOGLE_WEB_CLIENT_ID__");
 const state = {
   view: LS.get("view", "classify"),
-  clientId: LS.get("clientId", ""),
+  clientId: LS.get("clientId", "") || BUILT_IN_CLIENT_ID,
   categories: LS.get("categories", []),      // [{id, name}]
   assign: LS.get("assign", {}),              // {channelId: [catId]}
   subs: LS.get("subs", null),                // {t, items:[{id,title,thumb}]}
@@ -433,9 +436,11 @@ function renderSettings() {
   $("#view-settings").innerHTML = `
     <div class="box">
       <div class="row"><strong>ID client OAuth Google</strong></div>
-      <p class="muted">Colle ici l'« ID client » créé dans Google Cloud (il finit par .apps.googleusercontent.com). Il reste uniquement dans ce navigateur.</p>
+      <p class="muted">${BUILT_IN_CLIENT_ID
+        ? "L'ID client est intégré à cette version de l'appli : rien à faire. Tu peux le remplacer ici si besoin (laisse vide pour revenir à celui intégré)."
+        : "Colle ici l'« ID client » créé dans Google Cloud (il finit par .apps.googleusercontent.com). Il reste uniquement dans ce navigateur."}</p>
       <form id="cidForm" class="row">
-        <input type="text" id="cid" style="flex:1" value="${esc(state.clientId)}" placeholder="1234567890-abc….apps.googleusercontent.com">
+        <input type="text" id="cid" style="flex:1" value="${esc(LS.get("clientId", ""))}" placeholder="${esc(BUILT_IN_CLIENT_ID || "1234567890-abc….apps.googleusercontent.com")}">
         <button class="primary">Enregistrer</button>
       </form>
     </div>
@@ -461,7 +466,8 @@ function renderSettings() {
     e.preventDefault();
     const v = $("#cid").value.trim();
     if (v && !/\.apps\.googleusercontent\.com$/.test(v)) return setError("Cet ID ne ressemble pas à un ID client OAuth (…apps.googleusercontent.com).");
-    state.clientId = v; LS.set("clientId", v); tokenClient = null; state.error = "";
+    if (v) LS.set("clientId", v); else LS.del("clientId");
+    state.clientId = v || BUILT_IN_CLIENT_ID; tokenClient = null; state.error = "";
     state.view = "classify"; render();
   };
   $("#exp").onclick = exportJson;
