@@ -312,7 +312,7 @@ fun VideosScreen(m: AppModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            listOf(1 to "24 h", 3 to "3 j", 7 to "7 j", 14 to "14 j", 30 to "30 j").forEach { (d, label) ->
+            listOf(1 to "24 h", 3 to "3 j", 7 to "7 j", 14 to "14 j", 30 to "30 j", 90 to "3 mois", 180 to "6 mois", 365 to "1 an", 0 to "Tout").forEach { (d, label) ->
                 Pill(label, { m.setPeriod(d) }, selected = m.days == d, small = true)
             }
             Pill("Actualiser", { m.loadVideos(true) }, small = true)

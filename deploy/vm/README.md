@@ -58,7 +58,7 @@ https://pierrenicolas57.freeboxos.fr
 ## 6. Premier lancement
 
 1. Ouvrir https://pierrenicolas57.freeboxos.fr/mytubedesk/
-2. **Réglages** : coller l'ID client Web > Enregistrer > se connecter.
+2. **Se connecter** : l'ID client Web est intégré à l'image (secret GitHub `GOOGLE_WEB_CLIENT_ID`). S'il manque, le coller dans **Réglages**.
 3. Les catégories se récupèrent via la synchro Google Drive (ou import JSON) : le stockage du navigateur est propre à chaque adresse, donc rien n'est repris automatiquement depuis localhost ou github.io.
 
 ## Mises à jour

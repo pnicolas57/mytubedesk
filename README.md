@@ -50,7 +50,7 @@ Tes catégories sont enregistrées dans l'espace privé de l'appli sur ton compt
 Pour classer sur PC, ouvre simplement **https://pnicolas57.github.io/mytubedesk/** dans ton navigateur (rien à installer). Une seule fois :
 1. Active la page : dépôt GitHub > **Settings** > **Pages** > Source : **GitHub Actions**. Puis onglet **Actions** > **Appli web (GitHub Pages)** > **Run workflow**.
 2. Dans le même projet Google Cloud, **Clients** > **Créer un client** > type **Application Web** > Origines JavaScript autorisées : `https://pnicolas57.github.io` > **Créer**, copie l'ID client (pas besoin du code secret).
-3. Sur la page, **Réglages** > colle cet ID client > **Enregistrer** > **Se connecter à YouTube**, puis classe dans **Classer mes abonnements**. Chaque changement est envoyé automatiquement.
+3. Ajoute cet ID client en secret GitHub `GOOGLE_WEB_CLIENT_ID` (Settings > Secrets and variables > Actions), relance le workflow « Appli web », puis sur la page **Se connecter à YouTube** (sinon, colle-le dans **Réglages**), puis classe dans **Classer mes abonnements**. Chaque changement est envoyé automatiquement.
 
 Si tu étais déjà connecté avant la synchro, déconnecte-toi puis reconnecte-toi (Réglages) pour autoriser ce nouvel accès.
 
