@@ -2,7 +2,7 @@
 
 Appli Android (téléphone et Fire TV / Android TV) pour classer tes abonnements YouTube dans tes propres catégories, puis afficher uniquement les vidéos récentes des chaînes d'une catégorie. Les vidéos s'ouvrent dans l'appli YouTube officielle.
 
-**Télécharger la dernière version :** https://github.com/pnicolas57/mytubedesk/releases/latest/download/mytubedesk.apk
+**Télécharger la dernière version :** https://github.com/pnicolas57/mytubedesk/releases/latest/download/mytubedesk.apk (code Downloader sur Fire TV : **4968383**)
 
 Chaque push sur `main` compile un nouvel APK avec GitHub Actions et le publie dans les Releases. Le lien ci-dessus pointe toujours vers le plus récent.
 
@@ -37,8 +37,7 @@ Sinon, tu peux aussi les saisir dans l'écran **Réglages** de l'appli.
 1. Active les options pour développeurs : **Paramètres** > **Ma Fire TV** > **À propos** > clique 7 fois sur le nom de l'appareil.
 2. Installe l'appli **Downloader** (AFTVnews) depuis l'Amazon Appstore.
 3. **Paramètres** > **Ma Fire TV** > **Options pour les développeurs** > **Installer des applis inconnues** > active **Downloader**.
-4. Pour éviter de taper le lien, crée un code court une fois pour toutes : sur ton PC, va sur https://go.aftvnews.com, colle le lien de téléchargement ci-dessus et note le code obtenu.
-5. Dans Downloader, tape ce code > **Go** > **Installer**. Le même code donnera toujours la dernière version.
+4. Dans Downloader, tape le code **4968383** > **Go** > **Installer**. Ce code pointe toujours vers la dernière version.
 
 Une nouvelle version s'installe par-dessus l'ancienne, tes catégories sont conservées.
 
