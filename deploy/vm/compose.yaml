@@ -1,0 +1,20 @@
+# À copier dans /home/pierre/mytubedesk-web/ sur la VM debian-java
+# Komodo écrit IMAGE_TAG dans .env (ex. IMAGE_TAG=main)
+services:
+  web:
+    image: ghcr.io/pnicolas57/mytubedesk-web:${IMAGE_TAG:-main}
+    container_name: mytubedesk-web
+    restart: unless-stopped
+    # Aucun port publié : Caddy joint le conteneur par le réseau Docker
+    mem_limit: 64m
+    memswap_limit: 64m
+    cpus: 0.25
+    networks:
+      - jobtracker_default
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
+networks:
+  jobtracker_default:
+    external: true

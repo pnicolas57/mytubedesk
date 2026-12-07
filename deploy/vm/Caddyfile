@@ -1,0 +1,13 @@
+# Remplace ~/caddy/Caddyfile sur la VM, puis : cd ~/caddy && docker compose restart caddy
+pierrenicolas57.freeboxos.fr {
+	# MyTubeDesk (page statique) sous /mytubedesk/
+	redir /mytubedesk /mytubedesk/ 308
+	handle_path /mytubedesk/* {
+		reverse_proxy mytubedesk-web:80
+	}
+
+	# Tout le reste : jobtracker, comme avant
+	handle {
+		reverse_proxy jobtracker-app:8080
+	}
+}
