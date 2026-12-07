@@ -12,7 +12,7 @@ L'appli se connecte avec le « flux appareil » de Google : elle affiche un code
 
 1. Va sur https://console.cloud.google.com avec le compte Google de ta chaîne YouTube.
 2. Sélecteur de projet > **Nouveau projet** > `MyTubeDesk` > **Créer**, puis sélectionne-le.
-3. Menu ☰ > **API et services** > **Bibliothèque** > **YouTube Data API v3** > **Activer**.
+3. Menu ☰ > **API et services** > **Bibliothèque** > **YouTube Data API v3** > **Activer**. Fais de même pour **Google Drive API** (sert à synchroniser tes catégories entre tes appareils).
 4. Menu ☰ > **Google Auth Platform** (ou « Écran de consentement OAuth ») > **Commencer** :
    nom `MyTubeDesk`, ton e-mail d'assistance, audience **Externe**, ton e-mail de contact, accepte > **Créer**.
 5. **Audience** > **Utilisateurs test** > **Ajouter des utilisateurs** > ton adresse Gmail > **Enregistrer**.
@@ -41,7 +41,18 @@ Sinon, tu peux aussi les saisir dans l'écran **Réglages** de l'appli.
 
 Une nouvelle version s'installe par-dessus l'ancienne, tes catégories sont conservées.
 
-## 4. Utilisation
+## 4. Classer depuis ton PC (synchronisation)
+
+Tes catégories sont enregistrées dans l'espace privé de l'appli sur ton compte Google Drive (invisible dans ton Drive, inaccessible aux autres applis, rien dans le dépôt public). Toutes tes installations les partagent : classe sur ton PC ou ton téléphone, la TV les récupère à son ouverture.
+
+Pour classer sur PC avec l'appli web (`web/` du dépôt) :
+1. Dans le même projet Google Cloud, **Clients** > **Créer un client** > type **Application Web** > Origines JavaScript autorisées : `http://localhost:8000` > **Créer**, copie l'ID client.
+2. Télécharge le dépôt (**Code** > **Download ZIP**), dézippe, double-clique sur `web/Lancer.bat`.
+3. **Réglages** > colle l'ID client > **Enregistrer** > **Se connecter à YouTube**, puis classe dans **Classer mes abonnements**. Chaque changement est envoyé automatiquement.
+
+Si tu étais déjà connecté avant la synchro, déconnecte-toi puis reconnecte-toi (Réglages) pour autoriser ce nouvel accès.
+
+## 5. Utilisation
 
 - **Se connecter** : l'appli affiche un code et un QR code. Sur ton téléphone, ouvre google.com/device, saisis le code, choisis ton compte. Google affiche « Google n'a pas validé cette application » : **Continuer** (c'est ton appli).
 - **Classer** : crée tes catégories (Politique, Jeux vidéo, Échecs, Foot, Counter-Strike…) puis touche le nom d'une catégorie sous chaque chaîne. Une chaîne peut être dans plusieurs catégories. « Non classées » aide à finir le tri.
@@ -50,7 +61,7 @@ Une nouvelle version s'installe par-dessus l'ancienne, tes catégories sont cons
 ## Bon à savoir
 
 - Tant que l'appli Google est en mode « Test », Google déconnecte l'appli au bout de 7 jours. Pour l'éviter : **Google Auth Platform** > **Audience** > **Publier l'application** (pas besoin de validation par Google pour ton seul usage, l'avertissement « non validée » reste affiché à la connexion).
-- Les catégories sont stockées sur chaque appareil pour l'instant (pas encore de synchronisation téléphone ↔ TV).
+- Synchro : en cas de modification sur deux appareils en même temps, c'est la plus récente qui gagne. Réglages > **Synchroniser maintenant** force une mise à jour.
 - Quota gratuit de l'API : 10 000 unités par jour. Une catégorie coûte 1 unité par chaîne, et les vidéos sont gardées en cache 30 min.
 - Fire OS 5 (très anciennes Fire TV) n'est pas pris en charge : Android 6 minimum.
 

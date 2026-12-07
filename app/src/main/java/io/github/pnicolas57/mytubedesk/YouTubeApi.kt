@@ -36,7 +36,7 @@ sealed class PollResult {
  * google.com/device depuis son téléphone ou son PC. Marche sans services Google (Fire TV).
  */
 class YouTubeApi(private val store: Store) {
-    private val scope = "https://www.googleapis.com/auth/youtube.readonly"
+    private val scope = "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/drive.appdata"
 
     suspend fun startDeviceFlow(): DeviceCode = withContext(Dispatchers.IO) {
         val (code, j) = post(
@@ -108,18 +108,51 @@ class YouTubeApi(private val store: Store) {
         if (t != null) runCatching { post("https://oauth2.googleapis.com/revoke", mapOf("token" to t)) }
     }
 
-    private fun api(path: String, params: Map<String, String>): JSONObject {
-        val url = "https://www.googleapis.com/youtube/v3/$path?" + form(params)
-        var (code, j) = get(url, token())
-        if (code == 401) {
-            val r = get(url, token(forceRefresh = true)); code = r.first; j = r.second
-        }
-        if (code != 200) {
-            val err = j.optJSONObject("error")
+    private fun api(path: String, params: Map<String, String>): JSONObject =
+        request("GET", "https://www.googleapis.com/youtube/v3/$path?" + form(params)).let { parse(it) }
+
+    /** Requête authentifiée ; renvoie le corps brut. Réessaie une fois avec un jeton rafraîchi si 401. */
+    private fun request(method: String, url: String, body: ByteArray? = null, contentType: String? = null, override: String? = null): String {
+        var r = send(method, url, token(), body, contentType, override)
+        if (r.first == 401) r = send(method, url, token(forceRefresh = true), body, contentType, override)
+        if (r.first !in 200..299) {
+            val err = runCatching { JSONObject(r.second).optJSONObject("error") }.getOrNull()
             val reason = err?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason")
-            throw ApiException(code, reason, err?.optString("message") ?: "HTTP $code")
+            throw ApiException(r.first, reason, err?.optString("message")?.ifBlank { null } ?: "HTTP ${r.first}")
         }
-        return j
+        return r.second
+    }
+
+    private fun parse(s: String) = runCatching { JSONObject(s) }.getOrElse { JSONObject() }
+
+    // ---------- Synchro : fichier privé dans l'espace « appData » de Google Drive ----------
+    private val syncName = "mytubedesk.json"
+
+    private fun syncFileId(): String? {
+        val q = URLEncoder.encode("name='$syncName'", "UTF-8")
+        val j = parse(request("GET", "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$q&fields=files(id)"))
+        return j.optJSONArray("files")?.optJSONObject(0)?.optString("id")?.ifBlank { null }
+    }
+
+    /** Lit le fichier de synchro (null s'il n'existe pas encore). */
+    suspend fun readSync(): JSONObject? = withContext(Dispatchers.IO) {
+        val id = syncFileId() ?: return@withContext null
+        parse(request("GET", "https://www.googleapis.com/drive/v3/files/$id?alt=media"))
+    }
+
+    suspend fun writeSync(data: JSONObject) = withContext(Dispatchers.IO) {
+        val bytes = data.toString().toByteArray()
+        val id = syncFileId()
+        if (id != null) {
+            request("POST", "https://www.googleapis.com/upload/drive/v3/files/$id?uploadType=media", bytes, "application/json", "PATCH")
+        } else {
+            val boundary = "mytubedesk" + System.currentTimeMillis()
+            val meta = JSONObject().put("name", syncName).put("parents", org.json.JSONArray().put("appDataFolder"))
+            val body = ("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n" +
+                "--$boundary\r\nContent-Type: application/json\r\n\r\n").toByteArray() + bytes + "\r\n--$boundary--".toByteArray()
+            request("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", body, "multipart/related; boundary=$boundary")
+        }
+        Unit
     }
 
     suspend fun subscriptions(): List<Channel> = withContext(Dispatchers.IO) {
@@ -197,11 +230,24 @@ class YouTubeApi(private val store: Store) {
         return read(c)
     }
 
-    private fun get(url: String, token: String): Pair<Int, JSONObject> {
+    private fun send(method: String, url: String, token: String, body: ByteArray?, contentType: String?, override: String?): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = method
         c.connectTimeout = 15000; c.readTimeout = 20000
         c.setRequestProperty("Authorization", "Bearer $token")
-        return read(c)
+        override?.let { c.setRequestProperty("X-HTTP-Method-Override", it) }
+        if (body != null) {
+            c.doOutput = true
+            contentType?.let { c.setRequestProperty("Content-Type", it) }
+            c.outputStream.use { it.write(body) }
+        }
+        try {
+            val code = c.responseCode
+            val text = (if (code >= 400) c.errorStream else c.inputStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            return code to text
+        } finally {
+            c.disconnect()
+        }
     }
 
     private fun read(c: HttpURLConnection): Pair<Int, JSONObject> {

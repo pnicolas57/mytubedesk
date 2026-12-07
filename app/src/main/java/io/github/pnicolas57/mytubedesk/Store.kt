@@ -37,6 +37,11 @@ class Store(context: Context) {
         get() = p.getLong("accessExpiry", 0)
         set(v) = p.edit().putLong("accessExpiry", v).apply()
 
+    /** Date de la dernière modification des catégories (pour la synchro). */
+    var updatedAt: Long
+        get() = p.getLong("updatedAt", 0)
+        set(v) = p.edit().putLong("updatedAt", v).apply()
+
     var days: Int
         get() = p.getInt("days", 7)
         set(v) = p.edit().putInt("days", v).apply()

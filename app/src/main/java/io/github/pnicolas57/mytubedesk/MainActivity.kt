@@ -62,6 +62,11 @@ private val Muted = Color(0xFFAAAAAA)
 class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
 
+    override fun onResume() {
+        super.onResume()
+        model.onResume()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -487,8 +492,15 @@ fun SettingsScreen(m: AppModel) {
         item {
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(14.dp)) {
                 Text("Compte", fontWeight = FontWeight.Bold)
+                Text(
+                    "Tes catégories sont enregistrées dans l'espace privé de l'appli sur ton compte Google : " +
+                        "classe sur ton téléphone ou ton PC, elles arrivent toutes seules sur la TV.",
+                    color = Muted, fontSize = 13.sp,
+                )
+                m.syncStatus?.let { Text(it, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (m.loggedIn) Pill("Synchroniser maintenant", { m.syncNow() })
                     if (m.loggedIn) Pill("Se déconnecter", { m.logout() })
                     Pill("Vider le cache des vidéos", { m.clearCache() })
                 }

@@ -80,6 +80,8 @@ const state = {
   videoCache: LS.get("videoCache", {}),      // {channelId: {t, items}}
   currentCat: LS.get("currentCat", null),
   days: LS.get("days", 7),
+  updatedAt: LS.get("updatedAt", 0),          // dernière modif des catégories (synchro)
+  syncStatus: "",
   filter: "", onlyUnclassified: false,
   token: null, tokenExp: 0, loading: false, error: ""
 };
@@ -98,7 +100,7 @@ function initTokenClient() {
   if (tokenClient || !state.clientId || !window.google?.accounts?.oauth2) return !!tokenClient;
   tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: state.clientId,
-    scope: "https://www.googleapis.com/auth/youtube.readonly",
+    scope: "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/drive.appdata",
     callback: (resp) => {
       if (resp.error) { setError("Connexion refusée : " + resp.error); return; }
       state.token = resp.access_token;
@@ -106,7 +108,7 @@ function initTokenClient() {
       sessionStorage.setItem("yc.token", JSON.stringify({ token: state.token, exp: state.tokenExp }));
       const next = pendingAfterLogin; pendingAfterLogin = null;
       render();
-      if (next) next(); else if (!state.subs) loadSubscriptions();
+      pull().then(() => { if (next) next(); else if (!state.subs) loadSubscriptions(); });
     }
   });
   return true;
@@ -210,7 +212,78 @@ function setError(m) { state.error = m; render(); }
 
 // ---------- Catégories ----------
 const channelsOf = (catId) => Object.keys(state.assign).filter(ch => state.assign[ch].includes(catId));
-function saveCats() { LS.set("categories", state.categories); LS.set("assign", state.assign); }
+function saveCats() {
+  LS.set("categories", state.categories); LS.set("assign", state.assign);
+  state.updatedAt = Date.now(); LS.set("updatedAt", state.updatedAt);
+  schedulePush();
+}
+
+// ---------- Synchro : fichier privé dans l'espace « appData » de Google Drive ----------
+// Même fichier que l'appli Android : classe ici, retrouve tes catégories sur la TV.
+const SYNC_NAME = "mytubedesk.json";
+async function gfetch(url, opts = {}) {
+  if (!loggedIn()) throw new Error("NEED_LOGIN");
+  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + state.token } });
+  if (r.status === 401) { state.token = null; sessionStorage.removeItem("yc.token"); throw new Error("NEED_LOGIN"); }
+  const text = await r.text();
+  if (!r.ok) {
+    let j = {}; try { j = JSON.parse(text); } catch {}
+    const e = new Error(j.error?.message || ("HTTP " + r.status)); e.status = r.status; e.reason = j.error?.errors?.[0]?.reason; throw e;
+  }
+  return text ? JSON.parse(text) : {};
+}
+async function syncFileId() {
+  const q = encodeURIComponent(`name='${SYNC_NAME}'`);
+  const j = await gfetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id)`);
+  return j.files?.[0]?.id || null;
+}
+function payload() { return { version: 1, updatedAt: state.updatedAt, categories: state.categories, assign: state.assign }; }
+async function pushSync() {
+  const id = await syncFileId();
+  const body = JSON.stringify(payload());
+  if (id) {
+    await gfetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body });
+  } else {
+    const b = "mytubedesk" + Date.now();
+    const meta = JSON.stringify({ name: SYNC_NAME, parents: ["appDataFolder"] });
+    await gfetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
+      method: "POST", headers: { "Content-Type": "multipart/related; boundary=" + b },
+      body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`
+    });
+  }
+  state.syncStatus = "Catégories synchronisées avec ton compte Google.";
+}
+let pushTimer = null;
+function schedulePush() {
+  if (!loggedIn()) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => pushSync().then(render, e => { state.syncStatus = syncError(e); render(); }), 1500);
+}
+async function pull() {
+  if (!loggedIn()) return;
+  try {
+    const id = await syncFileId();
+    const remote = id ? await gfetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`) : null;
+    const rt = remote?.updatedAt || 0;
+    if (remote && rt > state.updatedAt) {
+      state.categories = remote.categories || []; state.assign = remote.assign || {};
+      state.updatedAt = rt;
+      LS.set("categories", state.categories); LS.set("assign", state.assign); LS.set("updatedAt", rt);
+      if (!state.categories.some(c => c.id === state.currentCat)) state.currentCat = state.categories[0]?.id || null;
+      state.syncStatus = "Catégories récupérées depuis ton compte Google.";
+    } else if ((!remote && state.categories.length) || state.updatedAt > rt) {
+      if (!state.updatedAt) { state.updatedAt = Date.now(); LS.set("updatedAt", state.updatedAt); }
+      await pushSync();
+    } else state.syncStatus = "Catégories à jour.";
+  } catch (e) { state.syncStatus = syncError(e); }
+  render();
+}
+function syncError(e) {
+  if (e.message === "NEED_LOGIN") return "Synchro : reconnecte-toi.";
+  if (e.status === 403 && /insufficient|scope/i.test(e.message + e.reason)) return "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'espace privé de l'appli.";
+  if (e.reason === "accessNotConfigured" || /Drive API/i.test(e.message)) return "Synchro inactive : active « Google Drive API » dans ton projet Google Cloud.";
+  return "Synchro impossible : " + e.message;
+}
 function addCategory(name) {
   name = name.trim(); if (!name) return;
   if (state.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) return setError("Cette catégorie existe déjà.");
@@ -375,6 +448,12 @@ function renderSettings() {
       </div>
     </div>
     <div class="box">
+      <div class="row"><strong>Synchronisation</strong></div>
+      <p class="muted">Tes catégories sont enregistrées dans l'espace privé de l'appli sur ton compte Google, partagé avec l'appli Android / Fire TV.</p>
+      <p>${esc(state.syncStatus || "")}</p>
+      <div class="row"><button id="syncNow">Synchroniser maintenant</button></div>
+    </div>
+    <div class="box">
       <div class="row"><strong>Cache</strong></div>
       <div class="row"><button id="clearCache">Vider le cache des vidéos</button></div>
     </div>`;
@@ -386,6 +465,7 @@ function renderSettings() {
     state.view = "classify"; render();
   };
   $("#exp").onclick = exportJson;
+  $("#syncNow").onclick = () => { if (!loggedIn()) return login(pull); state.syncStatus = "Synchronisation…"; render(); pull(); };
   $("#imp").onchange = (e) => e.target.files[0] && importJson(e.target.files[0]);
   $("#clearCache").onclick = () => { state.videoCache = {}; LS.del("videoCache"); render(); };
 }
@@ -397,7 +477,7 @@ document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
 $("#loginBtn").onclick = () => loggedIn() ? logout() : login();
 if (!state.clientId) state.view = "settings";
 render();
-if (state.view === "videos" && loggedIn()) loadCategoryVideos(false);
+if (loggedIn()) pull().then(() => { if (state.view === "videos") loadCategoryVideos(false); });
 </script>
 </body>
 </html>

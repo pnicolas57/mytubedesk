@@ -38,13 +38,15 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var loading by mutableStateOf<String?>(null)
     var error by mutableStateOf<String?>(null)
 
+    var syncStatus by mutableStateOf<String?>(null)
+
     private var loginJob: Job? = null
+    private var pushJob: Job? = null
 
     init {
         if (categories.isEmpty()) screen = Screen.Classify
         if (currentCat == null || categories.none { it.id == currentCat }) currentCat = categories.firstOrNull()?.id
         refreshVideoList()
-        if (loggedIn && categories.isNotEmpty()) loadVideos(false)
     }
 
     // ---------- Connexion ----------
@@ -75,6 +77,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         is PollResult.Failed -> { error = r.message; break }
                         PollResult.Success -> {
                             loggedIn = true
+                            pull()
                             if (subs.isEmpty()) loadSubscriptions()
                             else if (categories.isNotEmpty()) loadVideos(false)
                             break
@@ -141,7 +144,80 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun channelsOf(catId: String) = assign.filterValues { catId in it }.keys
 
-    private fun saveCats() { store.saveCategories(categories); store.saveAssign(assign) }
+    private fun saveCats() {
+        store.saveCategories(categories); store.saveAssign(assign)
+        store.updatedAt = System.currentTimeMillis()
+        schedulePush()
+    }
+
+    // ---------- Synchro des catégories via le compte Google ----------
+    private fun payload() = org.json.JSONObject()
+        .put("version", 1)
+        .put("updatedAt", store.updatedAt)
+        .put("categories", org.json.JSONArray().apply {
+            categories.forEach { put(org.json.JSONObject().put("id", it.id).put("name", it.name)) }
+        })
+        .put("assign", org.json.JSONObject().apply { assign.forEach { (k, v) -> put(k, org.json.JSONArray(v.toList())) } })
+
+    private fun schedulePush() {
+        if (!loggedIn) return
+        pushJob?.cancel()
+        pushJob = viewModelScope.launch {
+            delay(2000)
+            try {
+                api.writeSync(payload()); syncStatus = "Catégories synchronisées avec ton compte Google."
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { syncStatus = syncError(e) }
+        }
+    }
+
+    /** Récupère les catégories du compte Google si elles sont plus récentes, sinon envoie les nôtres. */
+    private suspend fun pull() {
+        try {
+            val remote = api.readSync()
+            val remoteTime = remote?.optLong("updatedAt") ?: 0L
+            if (remote != null && remoteTime > store.updatedAt) {
+                val wasEmpty = categories.isEmpty()
+                categories = remote.optJSONArray("categories")?.objects()?.map { Category(it.getString("id"), it.getString("name")) } ?: emptyList()
+                val a = remote.optJSONObject("assign") ?: org.json.JSONObject()
+                assign = a.keys().asSequence().associateWith { k ->
+                    val arr = a.getJSONArray(k); (0 until arr.length()).map { arr.getString(it) }.toSet()
+                }.filterValues { it.isNotEmpty() }
+                store.saveCategories(categories); store.saveAssign(assign); store.updatedAt = remoteTime
+                if (currentCat == null || categories.none { it.id == currentCat }) selectCategoryId(categories.firstOrNull()?.id)
+                if (wasEmpty && categories.isNotEmpty() && screen == Screen.Classify) screen = Screen.Videos
+                refreshVideoList()
+                syncStatus = "Catégories récupérées depuis ton compte Google."
+            } else if ((remote == null && categories.isNotEmpty()) || store.updatedAt > remoteTime) {
+                if (store.updatedAt == 0L) store.updatedAt = System.currentTimeMillis()
+                api.writeSync(payload()); syncStatus = "Catégories synchronisées avec ton compte Google."
+            } else {
+                syncStatus = "Catégories à jour."
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+            if (e is NeedLoginException) loggedIn = false
+            syncStatus = syncError(e)
+        }
+    }
+
+    /** Appelé quand l'appli revient au premier plan. */
+    fun onResume() {
+        if (!loggedIn) return
+        viewModelScope.launch {
+            pull()
+            if (screen == Screen.Videos) loadVideos(false)
+        }
+    }
+
+    fun syncNow() { if (loggedIn) viewModelScope.launch { syncStatus = "Synchronisation…"; pull() } }
+
+    private fun syncError(e: Exception): String = when {
+        e is ApiException && (e.reason == "insufficientPermissions" || e.reason == "ACCESS_TOKEN_SCOPE_INSUFFICIENT" ||
+            e.message?.contains("insufficient", true) == true) ->
+            "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'accès à l'espace privé de l'appli."
+        e is ApiException && (e.reason == "accessNotConfigured" || e.message?.contains("Drive API", true) == true) ->
+            "Synchro inactive : active « Google Drive API » dans ton projet Google Cloud."
+        else -> "Synchro impossible : ${describe(e)}"
+    }
 
     // ---------- Vidéos ----------
     private fun selectCategoryId(id: String?) { currentCat = id; store.currentCategory = id }
@@ -193,7 +269,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         error = describe(e)
     }
 
-    private fun describe(e: Exception): String = when {
+    fun describe(e: Exception): String = when {
         e is ApiException && e.reason == "quotaExceeded" ->
             "Quota quotidien de l'API YouTube atteint. Il se réinitialise à 9 h (heure de Paris)."
         e is ApiException -> "Erreur YouTube : ${e.message}"
