@@ -45,6 +45,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -140,15 +143,19 @@ fun TextInput(
     modifier: Modifier = Modifier,
     label: Boolean = false,
     onSubmit: ((String) -> Unit)? = null,
+    hidden: Boolean = false,
 ) {
     val ctx = LocalContext.current
     val tv = remember { isTv(ctx) }
+    val mask = if (hidden) PasswordVisualTransformation() else VisualTransformation.None
+    val keyType = if (hidden) KeyboardType.Password else KeyboardType.Text
     if (!tv) {
         OutlinedTextField(
             value, onChange, singleLine = true, modifier = modifier,
             label = if (label) ({ Text(hint) }) else null,
             placeholder = if (label) null else ({ Text(hint) }),
-            keyboardOptions = KeyboardOptions(imeAction = if (onSubmit != null) ImeAction.Done else ImeAction.Default),
+            visualTransformation = mask,
+            keyboardOptions = KeyboardOptions(keyboardType = keyType, imeAction = if (onSubmit != null) ImeAction.Done else ImeAction.Default),
             keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke(value) }),
         )
         return
@@ -165,7 +172,11 @@ fun TextInput(
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             if (label && value.isNotEmpty()) Text(hint, color = Muted, fontSize = 12.sp)
             Text(
-                value.ifEmpty { "✎  $hint" }, color = if (value.isEmpty()) Muted else Color.White,
+                when {
+                    value.isEmpty() -> "✎  $hint"
+                    hidden -> "•".repeat(minOf(value.length, 16))
+                    else -> value
+                }, color = if (value.isEmpty()) Muted else Color.White,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -180,7 +191,8 @@ fun TextInput(
             text = {
                 OutlinedTextField(
                     text, { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth().focusRequester(fr),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    visualTransformation = mask,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyType, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { confirm() }),
                 )
             },
@@ -224,6 +236,9 @@ fun TopBar(m: AppModel) {
         Pill("Vidéos", { m.openVideos() }, selected = m.screen == Screen.Videos)
         Pill("Classer", { m.screen = Screen.Classify }, selected = m.screen == Screen.Classify)
         Pill("Réglages", { m.screen = Screen.Settings }, selected = m.screen == Screen.Settings)
+        m.update?.let { u ->
+            Pill("⬆ Mettre à jour (${u.versionName})", { m.screen = Screen.Settings; m.startUpdate() }, selected = true, selectedColor = Ok)
+        }
     }
 }
 
@@ -467,24 +482,29 @@ fun ClassifyScreen(m: AppModel) {
 
 @Composable
 fun SettingsScreen(m: AppModel) {
-    var id by remember { mutableStateOf(m.store.clientId) }
-    var secret by remember { mutableStateOf(m.store.clientSecret) }
+    // Les identifiants enregistrés ne sont jamais réaffichés : on ne saisit que de nouvelles valeurs.
+    var id by remember { mutableStateOf("") }
+    var secret by remember { mutableStateOf("") }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(14.dp)) {
                 Text("Identifiants Google", fontWeight = FontWeight.Bold)
                 Text(
                     "Client OAuth de type « TV et périphériques à saisie limitée » (voir le README). " +
-                        "Déjà rempli si l'APK a été compilé avec tes secrets GitHub.",
+                        "Déjà fournis si l'APK a été compilé avec tes secrets GitHub. Ils ne sont jamais affichés : " +
+                        "saisis-en de nouveaux seulement pour les remplacer.",
                     color = Muted, fontSize = 13.sp,
                 )
+                Spacer(Modifier.height(6.dp))
+                Text("ID client : ${m.store.clientIdStatus()}", fontSize = 13.sp)
+                Text("Code secret : ${m.store.clientSecretStatus()}", fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
-                TextInput(id, { id = it }, "ID client", Modifier.fillMaxWidth(), label = true)
+                TextInput(id, { id = it }, "Nouvel ID client", Modifier.fillMaxWidth(), label = true, hidden = true)
                 Spacer(Modifier.height(8.dp))
-                TextInput(secret, { secret = it }, "Code secret du client", Modifier.fillMaxWidth(), label = true)
+                TextInput(secret, { secret = it }, "Nouveau code secret", Modifier.fillMaxWidth(), label = true, hidden = true)
                 Spacer(Modifier.height(8.dp))
                 Pill("Enregistrer", {
-                    m.saveClient(id, secret)
+                    m.saveClient(id, secret); id = ""; secret = ""
                     if (m.hasClient) m.screen = if (m.categories.isEmpty()) Screen.Classify else Screen.Videos
                 }, selected = true, selectedColor = Accent)
             }
@@ -504,8 +524,25 @@ fun SettingsScreen(m: AppModel) {
                     if (m.loggedIn) Pill("Se déconnecter", { m.logout() })
                     Pill("Vider le cache des vidéos", { m.clearCache() })
                 }
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                Text("Mise à jour", fontWeight = FontWeight.Bold)
+                Text("Version installée : ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 13.sp)
+                m.updateStatus?.let { Text(it, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+                m.updateProgress?.let { p ->
+                    LinearProgressIndicator(
+                        progress = { p }, color = Accent, trackColor = Panel2,
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
-                Text("Version ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val u = m.update
+                    if (u != null) Pill("Installer la version ${u.versionName}", { m.startUpdate() }, selected = true, selectedColor = Ok)
+                    Pill("Rechercher une mise à jour", { m.checkUpdate() })
+                }
             }
         }
     }

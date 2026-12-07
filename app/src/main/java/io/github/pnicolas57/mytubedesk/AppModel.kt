@@ -40,10 +40,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     var syncStatus by mutableStateOf<String?>(null)
 
+    // Mise à jour de l'appli
+    var update by mutableStateOf<UpdateInfo?>(null)
+    var updateStatus by mutableStateOf<String?>(null)
+    var updateProgress by mutableStateOf<Float?>(null)
+    private var updateJob: Job? = null
+    private var awaitingInstallPermission = false
+
     private var loginJob: Job? = null
     private var pushJob: Job? = null
 
     init {
+        Updater.cleanup(app)
+        checkUpdate(silent = true)
         if (categories.isEmpty()) screen = Screen.Classify
         if (currentCat == null || categories.none { it.id == currentCat }) currentCat = categories.firstOrNull()?.id
         refreshVideoList()
@@ -51,7 +60,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Connexion ----------
     fun saveClient(id: String, secret: String) {
-        store.clientId = id; store.clientSecret = secret
+        // Champ laissé vide : on garde la valeur actuelle.
+        if (id.isNotBlank()) store.clientId = id
+        if (secret.isNotBlank()) store.clientSecret = secret
         hasClient = store.clientId.isNotBlank() && store.clientSecret.isNotBlank()
         error = null
     }
@@ -159,8 +170,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         })
         .put("assign", org.json.JSONObject().apply { assign.forEach { (k, v) -> put(k, org.json.JSONArray(v.toList())) } })
 
+    private val noSyncMessage = "Synchro inactive : Google n'a pas autorisé l'accès Drive à la connexion. " +
+        "Tes catégories restent enregistrées sur cet appareil."
+
     private fun schedulePush() {
-        if (!loggedIn) return
+        if (!loggedIn || !store.syncGranted) return
         pushJob?.cancel()
         pushJob = viewModelScope.launch {
             delay(2000)
@@ -172,6 +186,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Récupère les catégories du compte Google si elles sont plus récentes, sinon envoie les nôtres. */
     private suspend fun pull() {
+        if (!store.syncGranted) { syncStatus = noSyncMessage; return }
         try {
             val remote = api.readSync()
             val remoteTime = remote?.optLong("updatedAt") ?: 0L
@@ -201,6 +216,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Appelé quand l'appli revient au premier plan. */
     fun onResume() {
+        if (awaitingInstallPermission && Updater.canInstall(getApplication<Application>())) {
+            awaitingInstallPermission = false
+            startUpdate()
+        }
         if (!loggedIn) return
         viewModelScope.launch {
             pull()
@@ -266,6 +285,51 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearCache() { videoCache.clear(); store.clearVideoCache(); refreshVideoList() }
+
+    // ---------- Mise à jour de l'appli ----------
+    fun checkUpdate(silent: Boolean = false) {
+        if (updateJob?.isActive == true) return
+        updateJob = viewModelScope.launch {
+            if (!silent) updateStatus = "Recherche d'une mise à jour…"
+            try {
+                update = Updater.check()
+                if (!silent || update != null) {
+                    updateStatus = update?.let { "Version ${it.versionName} disponible." } ?: "L'appli est à jour."
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                if (!silent) updateStatus = "Vérification impossible : ${describe(e)}"
+            }
+        }
+    }
+
+    /** Télécharge la nouvelle version puis ouvre l'installeur Android. */
+    fun startUpdate() {
+        val info = update ?: return checkUpdate()
+        if (updateJob?.isActive == true) return
+        val ctx = getApplication<Application>()
+        if (!Updater.canInstall(ctx)) {
+            awaitingInstallPermission = true
+            updateStatus = "Autorise MyTubeDesk à installer des applis, puis reviens : la mise à jour reprendra toute seule."
+            if (!Updater.openInstallPermission(ctx)) {
+                updateStatus = "Active l'autorisation dans Paramètres > Ma Fire TV > Options pour les développeurs > " +
+                    "Installer des applis inconnues > MyTubeDesk, puis reviens ici."
+            }
+            return
+        }
+        updateJob = viewModelScope.launch {
+            updateStatus = "Téléchargement de la version ${info.versionName}…"
+            updateProgress = 0f
+            try {
+                val file = Updater.download(ctx, info) { p -> updateProgress = p }
+                updateStatus = "Valide l'installation sur l'écran qui s'ouvre."
+                Updater.install(ctx, file)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                updateStatus = "Mise à jour impossible : ${describe(e)}"
+            } finally {
+                updateProgress = null
+            }
+        }
+    }
 
     // ---------- Erreurs ----------
     private fun handle(e: Exception) {

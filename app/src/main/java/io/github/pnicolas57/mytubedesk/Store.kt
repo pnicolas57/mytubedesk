@@ -27,6 +27,14 @@ class Store(context: Context) {
         get() = p.getString("clientSecret", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.GOOGLE_CLIENT_SECRET
         set(v) = p.edit().putString("clientSecret", v.trim()).apply()
 
+    fun clientIdStatus() = status("clientId", BuildConfig.GOOGLE_CLIENT_ID)
+    fun clientSecretStatus() = status("clientSecret", BuildConfig.GOOGLE_CLIENT_SECRET)
+    private fun status(key: String, builtIn: String) = when {
+        !p.getString(key, null).isNullOrBlank() -> "enregistré sur cet appareil"
+        builtIn.isNotBlank() -> "intégré à l'appli"
+        else -> "non renseigné"
+    }
+
     var refreshToken: String?
         get() = p.getString("refreshToken", null)
         set(v) = p.edit().putString("refreshToken", v).apply()
@@ -36,6 +44,11 @@ class Store(context: Context) {
     var accessExpiry: Long
         get() = p.getLong("accessExpiry", 0)
         set(v) = p.edit().putLong("accessExpiry", v).apply()
+
+    /** Faux si Google n'a pas accordé l'accès Drive à la connexion : la synchro est alors désactivée. */
+    var syncGranted: Boolean
+        get() = p.getBoolean("syncGranted", true)
+        set(v) = p.edit().putBoolean("syncGranted", v).apply()
 
     /** Date de la dernière modification des catégories (pour la synchro). */
     var updatedAt: Long

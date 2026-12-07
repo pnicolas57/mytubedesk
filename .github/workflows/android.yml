@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths-ignore: ["web/**", "deploy/**", "**.md", ".github/workflows/web-image.yml", ".github/workflows/pages.yml"]
+  pull_request:
+    paths-ignore: ["web/**", "deploy/**", "**.md", ".github/workflows/web-image.yml", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -37,6 +39,7 @@ jobs:
           path: mytubedesk.apk
 
       - name: Publier la version
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.${{ github.run_number }}

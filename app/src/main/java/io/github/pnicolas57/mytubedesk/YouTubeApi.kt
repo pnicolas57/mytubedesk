@@ -36,13 +36,25 @@ sealed class PollResult {
  * google.com/device depuis son téléphone ou son PC. Marche sans services Google (Fire TV).
  */
 class YouTubeApi(private val store: Store) {
-    private val scope = "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/drive.appdata"
+    private val youtubeScope = "https://www.googleapis.com/auth/youtube.readonly"
+    private val driveScope = "https://www.googleapis.com/auth/drive.appdata"
 
+    /**
+     * Demande un code de connexion. Si Google refuse l'accès Drive (synchro) pour ce client,
+     * on se connecte quand même avec YouTube seul : la synchro est alors désactivée.
+     */
     suspend fun startDeviceFlow(): DeviceCode = withContext(Dispatchers.IO) {
-        val (code, j) = post(
+        var (code, j) = post(
             "https://oauth2.googleapis.com/device/code",
-            mapOf("client_id" to store.clientId, "scope" to scope),
+            mapOf("client_id" to store.clientId, "scope" to "$youtubeScope $driveScope"),
         )
+        if (code != 200 && j.optString("error") == "invalid_scope") {
+            val retry = post(
+                "https://oauth2.googleapis.com/device/code",
+                mapOf("client_id" to store.clientId, "scope" to youtubeScope),
+            )
+            code = retry.first; j = retry.second
+        }
         if (code != 200) throw ApiException(code, j.optString("error"), oauthMessage(j))
         DeviceCode(
             j.getString("device_code"), j.getString("user_code"),
@@ -77,6 +89,7 @@ class YouTubeApi(private val store: Store) {
         store.accessToken = j.getString("access_token")
         store.accessExpiry = System.currentTimeMillis() + (j.optLong("expires_in", 3600) - 60) * 1000
         j.optString("refresh_token").takeIf { it.isNotBlank() }?.let { store.refreshToken = it }
+        j.optString("scope").takeIf { it.isNotBlank() }?.let { store.syncGranted = it.contains("drive.appdata") }
     }
 
     private fun token(forceRefresh: Boolean = false): String {
