@@ -210,7 +210,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Appelé quand l'appli revient au premier plan. */
     fun onResume() {
-        if (awaitingInstallPermission && Updater.canInstall(getApplication())) {
+        if (awaitingInstallPermission && Updater.canInstall(getApplication<Application>())) {
             awaitingInstallPermission = false
             startUpdate()
         }

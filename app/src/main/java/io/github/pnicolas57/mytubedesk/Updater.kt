@@ -72,8 +72,8 @@ object Updater {
         for (i in intents) {
             try {
                 ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return true
-            } catch (_: ActivityNotFoundException) {
-            } catch (_: SecurityException) {
+            } catch (e: ActivityNotFoundException) {
+            } catch (e: SecurityException) {
             }
         }
         return false
@@ -115,7 +115,7 @@ object Updater {
         @Suppress("DEPRECATION")
         val pi = ctx.packageManager.getPackageArchiveInfo(file.path, 0)
         @Suppress("DEPRECATION")
-        val code = pi?.let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else it.versionCode.toLong() }
+        val code = pi?.let { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode else it.versionCode.toLong() }
         if (pi == null || pi.packageName != ctx.packageName || (code ?: 0) <= BuildConfig.VERSION_CODE) {
             file.delete(); throw IOException("Le fichier téléchargé n'est pas une mise à jour valide")
         }
@@ -133,7 +133,7 @@ object Updater {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             ctx.startActivity(intent)
-        } catch (_: ActivityNotFoundException) {
+        } catch (e: ActivityNotFoundException) {
             ctx.startActivity(
                 Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
