@@ -226,13 +226,16 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         selectCategoryId(id); refreshVideoList(); loadVideos(false)
     }
 
-    fun setPeriod(d: Int) { days = d; store.days = d; refreshVideoList() }
+    fun setPeriod(d: Int) { days = d; store.days = d; refreshVideoList(); loadVideos(false) }
+
+    /** Vidéos lues par chaîne : 1 unité de quota pour 15 comme pour 50, donc 50 au-delà de 30 jours. */
+    val perChannel: Int get() = if (days == 0 || days > 30) 50 else 15
 
     fun openVideos() { screen = Screen.Videos; refreshVideoList(); loadVideos(false) }
 
     private fun refreshVideoList() {
         val cat = currentCat ?: run { videos = emptyList(); return }
-        val since = System.currentTimeMillis() - days * 86_400_000L
+        val since = if (days == 0) 0L else System.currentTimeMillis() - days * 86_400_000L
         videos = channelsOf(cat).flatMap { videoCache[it]?.items ?: emptyList() }
             .filter { it.date >= since }
             .sortedByDescending { it.date }
@@ -242,7 +245,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val cat = currentCat ?: return
         val chans = channelsOf(cat).toList()
         val now = System.currentTimeMillis()
-        val stale = chans.filter { force || (videoCache[it]?.time ?: 0) < now - CACHE_MS }
+        val n = perChannel
+        val stale = chans.filter { c -> videoCache[c].let { force || it == null || it.time < now - CACHE_MS || it.count < n } }
         if (stale.isEmpty() || !loggedIn) return
         viewModelScope.launch {
             loading = "Chargement des vidéos de ${stale.size} chaîne(s)…"; error = null
@@ -250,7 +254,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 val sem = Semaphore(6)
                 coroutineScope {
                     stale.map { ch ->
-                        async { sem.withPermit { videoCache[ch] = CachedVideos(System.currentTimeMillis(), api.latestVideos(ch)) } }
+                        async { sem.withPermit { videoCache[ch] = CachedVideos(System.currentTimeMillis(), api.latestVideos(ch, n), n) } }
                     }.awaitAll()
                 }
             } catch (e: Exception) { handle(e) }

@@ -14,7 +14,7 @@ data class Video(
     val channel: String,
     val channelId: String,
 )
-data class CachedVideos(val time: Long, val items: List<Video>)
+data class CachedVideos(val time: Long, val items: List<Video>, val count: Int = 15)
 
 /** Stockage local (préférences de l'appli, au format JSON). */
 class Store(context: Context) {
@@ -81,7 +81,7 @@ class Store(context: Context) {
         val o = obj("videoCache")
         return o.keys().asSequence().associateWith { k ->
             val c = o.getJSONObject(k)
-            CachedVideos(c.getLong("t"), c.getJSONArray("items").objects().map {
+            CachedVideos(c.getLong("t"), count = c.optInt("n", 15), items = c.getJSONArray("items").objects().map {
                 Video(
                     it.getString("id"), it.getString("title"), it.getLong("date"),
                     it.optString("thumb"), it.optString("ch"), it.optString("chId"),
@@ -92,7 +92,7 @@ class Store(context: Context) {
 
     fun saveVideoCache(map: Map<String, CachedVideos>) = put("videoCache", JSONObject().apply {
         map.forEach { (k, c) ->
-            put(k, JSONObject().put("t", c.time).put("items", JSONArray().apply {
+            put(k, JSONObject().put("t", c.time).put("n", c.count).put("items", JSONArray().apply {
                 c.items.forEach {
                     put(
                         JSONObject().put("id", it.id).put("title", it.title).put("date", it.date)
