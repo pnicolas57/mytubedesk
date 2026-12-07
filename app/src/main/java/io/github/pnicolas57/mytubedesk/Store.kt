@@ -37,6 +37,11 @@ class Store(context: Context) {
         get() = p.getLong("accessExpiry", 0)
         set(v) = p.edit().putLong("accessExpiry", v).apply()
 
+    /** Faux si Google n'a pas accordé l'accès Drive à la connexion : la synchro est alors désactivée. */
+    var syncGranted: Boolean
+        get() = p.getBoolean("syncGranted", true)
+        set(v) = p.edit().putBoolean("syncGranted", v).apply()
+
     /** Date de la dernière modification des catégories (pour la synchro). */
     var updatedAt: Long
         get() = p.getLong("updatedAt", 0)

@@ -168,8 +168,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         })
         .put("assign", org.json.JSONObject().apply { assign.forEach { (k, v) -> put(k, org.json.JSONArray(v.toList())) } })
 
+    private val noSyncMessage = "Synchro inactive : Google n'a pas autorisé l'accès Drive à la connexion. " +
+        "Tes catégories restent enregistrées sur cet appareil."
+
     private fun schedulePush() {
-        if (!loggedIn) return
+        if (!loggedIn || !store.syncGranted) return
         pushJob?.cancel()
         pushJob = viewModelScope.launch {
             delay(2000)
@@ -181,6 +184,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     /** Récupère les catégories du compte Google si elles sont plus récentes, sinon envoie les nôtres. */
     private suspend fun pull() {
+        if (!store.syncGranted) { syncStatus = noSyncMessage; return }
         try {
             val remote = api.readSync()
             val remoteTime = remote?.optLong("updatedAt") ?: 0L
