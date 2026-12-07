@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyTubeDesk</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  :root { --bg:#0f0f0f; --panel:#1c1c1c; --panel2:#272727; --txt:#f1f1f1; --muted:#aaa; --accent:#e53935; --ok:#43a047; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--txt); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--panel); position:sticky; top:0; z-index:10; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  header h1 span { color:var(--accent); }
+  nav { display:flex; gap:6px; flex-wrap:wrap; }
+  button, select, input { font:inherit; color:var(--txt); background:var(--panel2); border:1px solid #3a3a3a; border-radius:8px; padding:7px 12px; }
+  button { cursor:pointer; }
+  button:hover { border-color:#666; }
+  button.primary { background:var(--accent); border-color:var(--accent); }
+  button.active { background:#fff; color:#000; }
+  .spacer { flex:1; }
+  main { padding:20px; max-width:1400px; margin:0 auto; }
+  .muted { color:var(--muted); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+  .tabs button { border-radius:20px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:18px; }
+  .card a { color:inherit; text-decoration:none; display:block; }
+  .card img { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:10px; background:#222; }
+  .card .t { font-weight:600; margin:8px 0 4px; line-height:1.3; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .card .m { font-size:13px; color:var(--muted); }
+  .chan { display:flex; align-items:center; gap:12px; padding:10px; border-bottom:1px solid #262626; }
+  .chan img { width:40px; height:40px; border-radius:50%; background:#333; }
+  .chan .name { width:260px; flex-shrink:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; }
+  .chip { border-radius:16px; padding:4px 10px; font-size:13px; background:transparent; border:1px solid #444; color:var(--muted); }
+  .chip.on { background:var(--ok); border-color:var(--ok); color:#fff; }
+  .cat { display:inline-flex; align-items:center; gap:4px; background:var(--panel2); border-radius:16px; padding:4px 6px 4px 12px; margin:0 6px 6px 0; }
+  .cat button { padding:2px 7px; border:none; background:transparent; color:var(--muted); }
+  .box { background:var(--panel); border-radius:12px; padding:16px; margin-bottom:18px; }
+  .msg { padding:12px 16px; border-radius:10px; background:#2a2216; border:1px solid #6b5420; margin-bottom:16px; }
+  .err { background:#2a1616; border-color:#7a2a2a; }
+  input[type=text] { min-width:240px; }
+  @media (max-width:640px){ .chan { flex-wrap:wrap; } .chan .name { width:auto; flex:1; } main { padding:12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>MyTube<span>Desk</span></h1>
+  <nav id="nav">
+    <button data-view="videos">Vidéos</button>
+    <button data-view="classify">Classer mes abonnements</button>
+    <button data-view="settings">Réglages</button>
+  </nav>
+  <div class="spacer"></div>
+  <span id="who" class="muted"></span>
+  <button id="loginBtn" class="primary">Se connecter à YouTube</button>
+</header>
+<main>
+  <div id="notice"></div>
+  <section id="view-videos"></section>
+  <section id="view-classify"></section>
+  <section id="view-settings"></section>
+</main>
+
+<script>
+"use strict";
+// ---------- Stockage local ----------
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem("yc." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { localStorage.setItem("yc." + k, JSON.stringify(v)); },
+  del(k) { localStorage.removeItem("yc." + k); }
+};
+const state = {
+  view: LS.get("view", "classify"),
+  clientId: LS.get("clientId", ""),
+  categories: LS.get("categories", []),      // [{id, name}]
+  assign: LS.get("assign", {}),              // {channelId: [catId]}
+  subs: LS.get("subs", null),                // {t, items:[{id,title,thumb}]}
+  videoCache: LS.get("videoCache", {}),      // {channelId: {t, items}}
+  currentCat: LS.get("currentCat", null),
+  days: LS.get("days", 7),
+  filter: "", onlyUnclassified: false,
+  token: null, tokenExp: 0, loading: false, error: ""
+};
+const tok = JSON.parse(sessionStorage.getItem("yc.token") || "null");
+if (tok && tok.exp > Date.now()) { state.token = tok.token; state.tokenExp = tok.exp; }
+
+const VIDEO_TTL = 30 * 60 * 1000;   // vidéos en cache 30 min
+const PER_CHANNEL = 15;             // dernières vidéos lues par chaîne
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+// ---------- Connexion Google (OAuth, jeton côté navigateur) ----------
+let tokenClient = null, pendingAfterLogin = null;
+function initTokenClient() {
+  if (tokenClient || !state.clientId || !window.google?.accounts?.oauth2) return !!tokenClient;
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: state.clientId,
+    scope: "https://www.googleapis.com/auth/youtube.readonly",
+    callback: (resp) => {
+      if (resp.error) { setError("Connexion refusée : " + resp.error); return; }
+      state.token = resp.access_token;
+      state.tokenExp = Date.now() + (resp.expires_in - 60) * 1000;
+      sessionStorage.setItem("yc.token", JSON.stringify({ token: state.token, exp: state.tokenExp }));
+      const next = pendingAfterLogin; pendingAfterLogin = null;
+      render();
+      if (next) next(); else if (!state.subs) loadSubscriptions();
+    }
+  });
+  return true;
+}
+function login(next) {
+  if (!state.clientId) { state.view = "settings"; setError("Renseigne d'abord ton ID client OAuth dans Réglages."); return; }
+  if (!initTokenClient()) { setError("Le script de connexion Google n'est pas encore chargé, réessaie dans une seconde."); return; }
+  pendingAfterLogin = next || null;
+  tokenClient.requestAccessToken({ prompt: state.token ? "" : "consent" });
+}
+function logout() {
+  if (state.token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.token, () => {});
+  state.token = null; sessionStorage.removeItem("yc.token"); render();
+}
+const loggedIn = () => state.token && state.tokenExp > Date.now();
+
+// ---------- API YouTube Data v3 ----------
+async function api(path, params) {
+  if (!loggedIn()) throw new Error("NEED_LOGIN");
+  const url = "https://www.googleapis.com/youtube/v3/" + path + "?" + new URLSearchParams(params);
+  const r = await fetch(url, { headers: { Authorization: "Bearer " + state.token } });
+  if (r.status === 401) { state.token = null; sessionStorage.removeItem("yc.token"); throw new Error("NEED_LOGIN"); }
+  const j = await r.json();
+  if (!r.ok) { const e = new Error(j.error?.message || ("HTTP " + r.status)); e.status = r.status; e.reason = j.error?.errors?.[0]?.reason; throw e; }
+  return j;
+}
+
+async function loadSubscriptions() {
+  if (!loggedIn()) return login(loadSubscriptions);
+  state.loading = "Récupération de tes abonnements…"; render();
+  try {
+    const items = []; let pageToken = "";
+    do {
+      const j = await api("subscriptions", { part: "snippet", mine: "true", maxResults: "50", order: "alphabetical", ...(pageToken ? { pageToken } : {}) });
+      for (const it of j.items) items.push({
+        id: it.snippet.resourceId.channelId,
+        title: it.snippet.title,
+        thumb: it.snippet.thumbnails?.default?.url || ""
+      });
+      pageToken = j.nextPageToken || "";
+    } while (pageToken);
+    state.subs = { t: Date.now(), items };
+    LS.set("subs", state.subs);
+    state.error = "";
+  } catch (e) { handleErr(e, loadSubscriptions); }
+  state.loading = false; render();
+}
+
+async function channelVideos(chId, force) {
+  const c = state.videoCache[chId];
+  if (!force && c && Date.now() - c.t < VIDEO_TTL) return c.items;
+  const uploads = "UU" + chId.slice(2); // playlist « uploads » de la chaîne
+  let items = [];
+  try {
+    const j = await api("playlistItems", { part: "snippet,contentDetails", playlistId: uploads, maxResults: String(PER_CHANNEL) });
+    items = j.items
+      .filter(it => it.snippet.title !== "Private video" && it.snippet.title !== "Deleted video")
+      .map(it => ({
+        id: it.contentDetails.videoId,
+        title: it.snippet.title,
+        date: it.contentDetails.videoPublishedAt || it.snippet.publishedAt,
+        thumb: it.snippet.thumbnails?.medium?.url || it.snippet.thumbnails?.default?.url || "",
+        ch: it.snippet.channelTitle, chId
+      }));
+  } catch (e) {
+    if (e.status !== 404) throw e; // chaîne sans vidéos publiques
+  }
+  state.videoCache[chId] = { t: Date.now(), items };
+  return items;
+}
+
+async function loadCategoryVideos(force) {
+  const cat = state.categories.find(c => c.id === state.currentCat);
+  if (!cat) return;
+  const chans = channelsOf(cat.id);
+  const needFetch = force || chans.some(ch => !state.videoCache[ch] || Date.now() - state.videoCache[ch].t >= VIDEO_TTL);
+  if (needFetch && !loggedIn()) return login(() => loadCategoryVideos(force));
+  if (needFetch) { state.loading = `Chargement des vidéos de ${chans.length} chaîne(s)…`; render(); }
+  try {
+    const queue = [...chans];
+    const worker = async () => { while (queue.length) await channelVideos(queue.shift(), force); };
+    await Promise.all(Array.from({ length: 6 }, worker));
+    pruneCache();
+    LS.set("videoCache", state.videoCache);
+    state.error = "";
+  } catch (e) { handleErr(e, () => loadCategoryVideos(force)); }
+  state.loading = false; render();
+}
+
+function pruneCache() { // limite la taille du cache local
+  const keep = new Set(Object.keys(state.assign));
+  for (const k of Object.keys(state.videoCache)) if (!keep.has(k)) delete state.videoCache[k];
+}
+
+function handleErr(e, retry) {
+  if (e.message === "NEED_LOGIN") { login(retry); return; }
+  if (e.reason === "quotaExceeded") setError("Quota quotidien de l'API YouTube atteint. Il se réinitialise à 9 h (heure de Paris).");
+  else setError("Erreur YouTube : " + e.message);
+}
+function setError(m) { state.error = m; render(); }
+
+// ---------- Catégories ----------
+const channelsOf = (catId) => Object.keys(state.assign).filter(ch => state.assign[ch].includes(catId));
+function saveCats() { LS.set("categories", state.categories); LS.set("assign", state.assign); }
+function addCategory(name) {
+  name = name.trim(); if (!name) return;
+  if (state.categories.some(c => c.name.toLowerCase() === name.toLowerCase())) return setError("Cette catégorie existe déjà.");
+  const c = { id: uid(), name }; state.categories.push(c);
+  if (!state.currentCat) state.currentCat = c.id;
+  saveCats(); state.error = ""; render();
+}
+function renameCategory(id) {
+  const c = state.categories.find(x => x.id === id); const n = prompt("Nouveau nom :", c.name);
+  if (n && n.trim()) { c.name = n.trim(); saveCats(); render(); }
+}
+function deleteCategory(id) {
+  const c = state.categories.find(x => x.id === id);
+  if (!confirm(`Supprimer la catégorie « ${c.name} » ? Les chaînes restent dans tes abonnements.`)) return;
+  state.categories = state.categories.filter(x => x.id !== id);
+  for (const ch of Object.keys(state.assign)) {
+    state.assign[ch] = state.assign[ch].filter(x => x !== id);
+    if (!state.assign[ch].length) delete state.assign[ch];
+  }
+  if (state.currentCat === id) state.currentCat = state.categories[0]?.id || null;
+  saveCats(); render();
+}
+function toggleAssign(chId, catId) {
+  const cur = state.assign[chId] || [];
+  state.assign[chId] = cur.includes(catId) ? cur.filter(x => x !== catId) : [...cur, catId];
+  if (!state.assign[chId].length) delete state.assign[chId];
+  saveCats(); render();
+}
+
+// ---------- Export / import ----------
+function exportJson() {
+  const names = Object.fromEntries((state.subs?.items || []).map(s => [s.id, s.title]));
+  const data = { version: 1, categories: state.categories, assign: state.assign, channelNames: names };
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  a.download = "mytubedesk-categories.json"; a.click();
+}
+function importJson(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const d = JSON.parse(r.result);
+      if (!Array.isArray(d.categories) || typeof d.assign !== "object") throw new Error("format");
+      state.categories = d.categories; state.assign = d.assign;
+      state.currentCat = state.categories[0]?.id || null; saveCats(); state.error = ""; render();
+    } catch { setError("Fichier invalide."); }
+  };
+  r.readAsText(file);
+}
+
+// ---------- Affichage ----------
+function relDate(iso) {
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 3600) return `il y a ${Math.max(1, Math.round(s / 60))} min`;
+  if (s < 86400) return `il y a ${Math.round(s / 3600)} h`;
+  const d = Math.round(s / 86400); return `il y a ${d} jour${d > 1 ? "s" : ""}`;
+}
+
+function render() {
+  LS.set("view", state.view); LS.set("currentCat", state.currentCat); LS.set("days", state.days);
+  document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("active", b.dataset.view === state.view));
+  $("#loginBtn").textContent = loggedIn() ? "Se déconnecter" : "Se connecter à YouTube";
+  $("#loginBtn").classList.toggle("primary", !loggedIn());
+  $("#who").textContent = loggedIn() ? "Connecté" : "";
+  $("#notice").innerHTML =
+    (state.error ? `<div class="msg err">${esc(state.error)}</div>` : "") +
+    (state.loading ? `<div class="msg">${esc(state.loading)}</div>` : "");
+  for (const v of ["videos", "classify", "settings"]) $("#view-" + v).style.display = state.view === v ? "" : "none";
+  if (state.view === "videos") renderVideos();
+  if (state.view === "classify") renderClassify();
+  if (state.view === "settings") renderSettings();
+}
+
+function renderVideos() {
+  const el = $("#view-videos");
+  if (!state.categories.length) { el.innerHTML = `<p class="muted">Crée d'abord des catégories dans « Classer mes abonnements ».</p>`; return; }
+  if (!state.categories.some(c => c.id === state.currentCat)) state.currentCat = state.categories[0].id;
+  const chans = channelsOf(state.currentCat);
+  const since = Date.now() - state.days * 86400000;
+  const vids = chans.flatMap(ch => state.videoCache[ch]?.items || [])
+    .filter(v => new Date(v.date) >= since)
+    .sort((a, b) => new Date(b.date) - new Date(a.date));
+  el.innerHTML = `
+    <div class="tabs">${state.categories.map(c =>
+      `<button data-cat="${c.id}" class="${c.id === state.currentCat ? "active" : ""}">${esc(c.name)} <span class="muted">${channelsOf(c.id).length}</span></button>`).join("")}</div>
+    <div class="row">
+      <label class="muted">Publiées depuis</label>
+      <select id="days">${[1, 3, 7, 14, 30].map(d => `<option value="${d}" ${d == state.days ? "selected" : ""}>${d === 1 ? "24 h" : d + " jours"}</option>`).join("")}</select>
+      <button id="refresh">Actualiser</button>
+      <span class="muted">${vids.length} vidéo(s) · ${chans.length} chaîne(s)</span>
+    </div>
+    ${!chans.length ? `<p class="muted">Aucune chaîne dans cette catégorie pour l'instant.</p>` :
+      !vids.length && !state.loading ? `<p class="muted">Aucune vidéo sur cette période.</p>` : ""}
+    <div class="grid">${vids.map(v => `
+      <div class="card"><a href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener">
+        <img loading="lazy" src="${esc(v.thumb)}" alt="">
+        <div class="t">${esc(v.title)}</div>
+        <div class="m">${esc(v.ch)} · ${relDate(v.date)}</div>
+      </a></div>`).join("")}</div>`;
+  el.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { state.currentCat = b.dataset.cat; render(); loadCategoryVideos(false); });
+  $("#days").onchange = (e) => { state.days = +e.target.value; render(); };
+  $("#refresh").onclick = () => loadCategoryVideos(true);
+}
+
+function renderClassify() {
+  const el = $("#view-classify");
+  const subs = state.subs?.items || [];
+  const q = state.filter.toLowerCase();
+  const shown = subs.filter(s => (!q || s.title.toLowerCase().includes(q)) && (!state.onlyUnclassified || !state.assign[s.id]?.length));
+  const unclassified = subs.filter(s => !state.assign[s.id]?.length).length;
+  el.innerHTML = `
+    <div class="box">
+      <div class="row"><strong>Mes catégories</strong></div>
+      <div>${state.categories.map(c => `<span class="cat">${esc(c.name)} <span class="muted">(${channelsOf(c.id).length})</span>
+        <button title="Renommer" data-ren="${c.id}">✎</button><button title="Supprimer" data-del="${c.id}">✕</button></span>`).join("") || `<span class="muted">Aucune catégorie.</span>`}</div>
+      <form id="addCat" class="row" style="margin:10px 0 0">
+        <input type="text" id="catName" placeholder="Nouvelle catégorie (ex. Échecs)">
+        <button class="primary">Ajouter</button>
+      </form>
+    </div>
+    <div class="row">
+      <input type="text" id="filter" placeholder="Rechercher une chaîne…" value="${esc(state.filter)}">
+      <label><input type="checkbox" id="onlyUn" ${state.onlyUnclassified ? "checked" : ""}> Seulement les non classées (${unclassified})</label>
+      <button id="reloadSubs">${subs.length ? "Recharger mes abonnements" : "Charger mes abonnements"}</button>
+      ${state.subs ? `<span class="muted">${subs.length} abonnements</span>` : ""}
+    </div>
+    ${!subs.length && !state.loading ? `<p class="muted">Connecte-toi puis charge tes abonnements pour commencer à les classer.</p>` : ""}
+    ${subs.length && !state.categories.length ? `<p class="muted">Ajoute une catégorie ci-dessus, puis clique sur son nom à côté de chaque chaîne.</p>` : ""}
+    <div>${shown.map(s => `
+      <div class="chan">
+        <img loading="lazy" src="${esc(s.thumb)}" alt="">
+        <a class="name" href="https://www.youtube.com/channel/${encodeURIComponent(s.id)}" target="_blank" rel="noopener" style="color:inherit">${esc(s.title)}</a>
+        <div class="chips">${state.categories.map(c =>
+          `<button class="chip ${state.assign[s.id]?.includes(c.id) ? "on" : ""}" data-ch="${esc(s.id)}" data-c="${c.id}">${esc(c.name)}</button>`).join("")}</div>
+      </div>`).join("")}</div>`;
+  $("#addCat").onsubmit = (e) => { e.preventDefault(); addCategory($("#catName").value); };
+  el.querySelectorAll("[data-ren]").forEach(b => b.onclick = () => renameCategory(b.dataset.ren));
+  el.querySelectorAll("[data-del]").forEach(b => b.onclick = () => deleteCategory(b.dataset.del));
+  el.querySelectorAll(".chip").forEach(b => b.onclick = () => toggleAssign(b.dataset.ch, b.dataset.c));
+  const f = $("#filter");
+  f.oninput = () => { state.filter = f.value; const p = f.selectionStart; render(); const nf = $("#filter"); nf.focus(); nf.setSelectionRange(p, p); };
+  $("#onlyUn").onchange = (e) => { state.onlyUnclassified = e.target.checked; render(); };
+  $("#reloadSubs").onclick = loadSubscriptions;
+}
+
+function renderSettings() {
+  $("#view-settings").innerHTML = `
+    <div class="box">
+      <div class="row"><strong>ID client OAuth Google</strong></div>
+      <p class="muted">Colle ici l'« ID client » créé dans Google Cloud (il finit par .apps.googleusercontent.com). Il reste uniquement dans ce navigateur.</p>
+      <form id="cidForm" class="row">
+        <input type="text" id="cid" style="flex:1" value="${esc(state.clientId)}" placeholder="1234567890-abc….apps.googleusercontent.com">
+        <button class="primary">Enregistrer</button>
+      </form>
+    </div>
+    <div class="box">
+      <div class="row"><strong>Sauvegarde des catégories</strong></div>
+      <p class="muted">Tes catégories sont stockées dans ce navigateur. Exporte-les pour les garder ou les réutiliser ailleurs (future appli Android / Fire TV).</p>
+      <div class="row">
+        <button id="exp">Exporter (JSON)</button>
+        <label class="muted">Importer : <input type="file" id="imp" accept="application/json,.json"></label>
+      </div>
+    </div>
+    <div class="box">
+      <div class="row"><strong>Cache</strong></div>
+      <div class="row"><button id="clearCache">Vider le cache des vidéos</button></div>
+    </div>`;
+  $("#cidForm").onsubmit = (e) => {
+    e.preventDefault();
+    const v = $("#cid").value.trim();
+    if (v && !/\.apps\.googleusercontent\.com$/.test(v)) return setError("Cet ID ne ressemble pas à un ID client OAuth (…apps.googleusercontent.com).");
+    state.clientId = v; LS.set("clientId", v); tokenClient = null; state.error = "";
+    state.view = "classify"; render();
+  };
+  $("#exp").onclick = exportJson;
+  $("#imp").onchange = (e) => e.target.files[0] && importJson(e.target.files[0]);
+  $("#clearCache").onclick = () => { state.videoCache = {}; LS.del("videoCache"); render(); };
+}
+
+document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
+  state.view = b.dataset.view; state.error = ""; render();
+  if (state.view === "videos") loadCategoryVideos(false);
+});
+$("#loginBtn").onclick = () => loggedIn() ? logout() : login();
+if (!state.clientId) state.view = "settings";
+render();
+if (state.view === "videos" && loggedIn()) loadCategoryVideos(false);
+</script>
+</body>
+</html>
