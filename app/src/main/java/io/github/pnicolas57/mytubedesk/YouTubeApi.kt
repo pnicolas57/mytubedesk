@@ -1,0 +1,216 @@
+package io.github.pnicolas57.mytubedesk
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+
+class NeedLoginException : Exception("Connexion requise")
+class ApiException(val status: Int, val reason: String?, message: String) : Exception(message)
+
+data class DeviceCode(
+    val deviceCode: String,
+    val userCode: String,
+    val verificationUrl: String,
+    val expiresAt: Long,
+    val interval: Int,
+)
+
+sealed class PollResult {
+    object Pending : PollResult()
+    object SlowDown : PollResult()
+    object Success : PollResult()
+    object Denied : PollResult()
+    object Expired : PollResult()
+    data class Failed(val message: String) : PollResult()
+}
+
+/**
+ * Accès à l'API YouTube Data v3.
+ * Connexion par le « flux appareil » OAuth de Google : l'utilisateur saisit un code sur
+ * google.com/device depuis son téléphone ou son PC. Marche sans services Google (Fire TV).
+ */
+class YouTubeApi(private val store: Store) {
+    private val scope = "https://www.googleapis.com/auth/youtube.readonly"
+
+    suspend fun startDeviceFlow(): DeviceCode = withContext(Dispatchers.IO) {
+        val (code, j) = post(
+            "https://oauth2.googleapis.com/device/code",
+            mapOf("client_id" to store.clientId, "scope" to scope),
+        )
+        if (code != 200) throw ApiException(code, j.optString("error"), oauthMessage(j))
+        DeviceCode(
+            j.getString("device_code"), j.getString("user_code"),
+            j.optString("verification_url", "https://www.google.com/device"),
+            System.currentTimeMillis() + j.optLong("expires_in", 1800) * 1000,
+            j.optInt("interval", 5),
+        )
+    }
+
+    suspend fun poll(dc: DeviceCode): PollResult = withContext(Dispatchers.IO) {
+        val (code, j) = post(
+            "https://oauth2.googleapis.com/token",
+            mapOf(
+                "client_id" to store.clientId,
+                "client_secret" to store.clientSecret,
+                "device_code" to dc.deviceCode,
+                "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+            ),
+        )
+        if (code == 200) {
+            saveTokens(j); PollResult.Success
+        } else when (j.optString("error")) {
+            "authorization_pending" -> PollResult.Pending
+            "slow_down" -> PollResult.SlowDown
+            "access_denied" -> PollResult.Denied
+            "expired_token" -> PollResult.Expired
+            else -> PollResult.Failed(oauthMessage(j))
+        }
+    }
+
+    private fun saveTokens(j: JSONObject) {
+        store.accessToken = j.getString("access_token")
+        store.accessExpiry = System.currentTimeMillis() + (j.optLong("expires_in", 3600) - 60) * 1000
+        j.optString("refresh_token").takeIf { it.isNotBlank() }?.let { store.refreshToken = it }
+    }
+
+    private fun token(forceRefresh: Boolean = false): String {
+        val current = store.accessToken
+        if (!forceRefresh && current != null && store.accessExpiry > System.currentTimeMillis()) return current
+        val refresh = store.refreshToken ?: throw NeedLoginException()
+        val (code, j) = post(
+            "https://oauth2.googleapis.com/token",
+            mapOf(
+                "client_id" to store.clientId,
+                "client_secret" to store.clientSecret,
+                "refresh_token" to refresh,
+                "grant_type" to "refresh_token",
+            ),
+        )
+        if (code != 200) {
+            if (j.optString("error") == "invalid_grant") {
+                store.clearSession(); throw NeedLoginException()
+            }
+            throw ApiException(code, j.optString("error"), oauthMessage(j))
+        }
+        saveTokens(j)
+        return store.accessToken!!
+    }
+
+    fun logout() {
+        val t = store.refreshToken ?: store.accessToken
+        store.clearSession()
+        if (t != null) runCatching { post("https://oauth2.googleapis.com/revoke", mapOf("token" to t)) }
+    }
+
+    private fun api(path: String, params: Map<String, String>): JSONObject {
+        val url = "https://www.googleapis.com/youtube/v3/$path?" + form(params)
+        var (code, j) = get(url, token())
+        if (code == 401) {
+            val r = get(url, token(forceRefresh = true)); code = r.first; j = r.second
+        }
+        if (code != 200) {
+            val err = j.optJSONObject("error")
+            val reason = err?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason")
+            throw ApiException(code, reason, err?.optString("message") ?: "HTTP $code")
+        }
+        return j
+    }
+
+    suspend fun subscriptions(): List<Channel> = withContext(Dispatchers.IO) {
+        val out = mutableListOf<Channel>()
+        var page: String? = null
+        do {
+            val params = mutableMapOf(
+                "part" to "snippet", "mine" to "true", "maxResults" to "50", "order" to "alphabetical",
+            )
+            page?.let { params["pageToken"] = it }
+            val j = api("subscriptions", params)
+            j.getJSONArray("items").objects().forEach {
+                val s = it.getJSONObject("snippet")
+                out += Channel(
+                    s.getJSONObject("resourceId").getString("channelId"),
+                    s.getString("title"),
+                    s.optJSONObject("thumbnails")?.optJSONObject("default")?.optString("url") ?: "",
+                )
+            }
+            page = j.optString("nextPageToken").takeIf { it.isNotBlank() }
+        } while (page != null)
+        out
+    }
+
+    /** Dernières vidéos publiées par une chaîne (playlist « uploads » = UU + id sans UC). */
+    suspend fun latestVideos(channelId: String, max: Int = 15): List<Video> = withContext(Dispatchers.IO) {
+        val uploads = "UU" + channelId.removePrefix("UC")
+        try {
+            val j = api(
+                "playlistItems",
+                mapOf("part" to "snippet,contentDetails", "playlistId" to uploads, "maxResults" to "$max"),
+            )
+            j.getJSONArray("items").objects().mapNotNull {
+                val s = it.getJSONObject("snippet")
+                val d = it.getJSONObject("contentDetails")
+                val title = s.getString("title")
+                if (title == "Private video" || title == "Deleted video") return@mapNotNull null
+                val thumbs = s.optJSONObject("thumbnails")
+                Video(
+                    id = d.getString("videoId"),
+                    title = title,
+                    date = parseDate(d.optString("videoPublishedAt").ifBlank { s.optString("publishedAt") }),
+                    thumb = (thumbs?.optJSONObject("medium") ?: thumbs?.optJSONObject("default"))?.optString("url") ?: "",
+                    channel = s.optString("channelTitle"),
+                    channelId = channelId,
+                )
+            }
+        } catch (e: ApiException) {
+            if (e.status == 404) emptyList() else throw e // chaîne sans vidéo publique
+        }
+    }
+
+    private fun parseDate(iso: String): Long = runCatching {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+            .parse(iso.take(19))!!.time
+    }.getOrDefault(0L)
+
+    private fun oauthMessage(j: JSONObject): String = when (j.optString("error")) {
+        "invalid_client" -> "ID client ou code secret Google incorrect (vérifie les Réglages)."
+        "unauthorized_client" -> "Ce client OAuth n'est pas de type « TV et périphériques à saisie limitée »."
+        "invalid_scope" -> "Ce client OAuth n'autorise pas l'accès YouTube."
+        else -> j.optString("error_description").ifBlank { j.optString("error").ifBlank { "Erreur inconnue" } }
+    }
+
+    private fun form(params: Map<String, String>) =
+        params.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
+
+    private fun post(url: String, params: Map<String, String>): Pair<Int, JSONObject> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.connectTimeout = 15000; c.readTimeout = 20000
+        c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        c.outputStream.use { it.write(form(params).toByteArray()) }
+        return read(c)
+    }
+
+    private fun get(url: String, token: String): Pair<Int, JSONObject> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 20000
+        c.setRequestProperty("Authorization", "Bearer $token")
+        return read(c)
+    }
+
+    private fun read(c: HttpURLConnection): Pair<Int, JSONObject> {
+        try {
+            val code = c.responseCode
+            val body = (if (code >= 400) c.errorStream else c.inputStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            return code to (runCatching { JSONObject(body) }.getOrElse { JSONObject() })
+        } finally {
+            c.disconnect()
+        }
+    }
+}

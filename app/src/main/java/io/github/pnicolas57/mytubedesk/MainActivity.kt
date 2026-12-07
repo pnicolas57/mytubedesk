@@ -1,0 +1,455 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
+package io.github.pnicolas57.mytubedesk
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+
+private val Bg = Color(0xFF0F0F0F)
+private val Panel = Color(0xFF1C1C1C)
+private val Panel2 = Color(0xFF272727)
+private val Accent = Color(0xFFE53935)
+private val Ok = Color(0xFF43A047)
+private val Muted = Color(0xFFAAAAAA)
+
+class MainActivity : ComponentActivity() {
+    private val model: AppModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
+                Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Color.White) { App(model) }
+            }
+        }
+    }
+}
+
+// ---------- Éléments de base, lisibles à la télécommande ----------
+
+/** Bouton qui affiche un contour rouge quand il a le focus (télécommande TV). */
+@Composable
+fun Pill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    color: Color = Panel2,
+    selectedColor: Color = Color.White,
+    small: Boolean = false,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) selectedColor else color,
+        contentColor = if (selected && selectedColor == Color.White) Color.Black else Color.White,
+        border = BorderStroke(2.dp, if (focused) Accent else Color(0xFF3A3A3A)),
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
+    ) {
+        Text(
+            text,
+            fontSize = if (small) 13.sp else 15.sp,
+            modifier = Modifier.padding(horizontal = if (small) 10.dp else 14.dp, vertical = if (small) 5.dp else 8.dp),
+        )
+    }
+}
+
+@Composable
+fun Banner(text: String, error: Boolean) {
+    Text(
+        text,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+            .background(if (error) Color(0xFF2A1616) else Color(0xFF2A2216), RoundedCornerShape(10.dp))
+            .padding(12.dp),
+    )
+}
+
+// ---------- Application ----------
+
+@Composable
+fun App(m: AppModel) {
+    if (m.screen != Screen.Videos) BackHandler { m.openVideos() }
+    Column(Modifier.fillMaxSize()) {
+        TopBar(m)
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+            m.error?.let { Banner(it, true) }
+            m.loading?.let { Banner(it, false) }
+            when {
+                !m.hasClient || m.screen == Screen.Settings -> SettingsScreen(m)
+                !m.loggedIn -> LoginScreen(m)
+                m.screen == Screen.Classify -> ClassifyScreen(m)
+                else -> VideosScreen(m)
+            }
+        }
+    }
+}
+
+@Composable
+fun TopBar(m: AppModel) {
+    FlowRow(
+        Modifier.fillMaxWidth().background(Panel).padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("MyTube", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        Text("Desk", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Accent, modifier = Modifier.padding(end = 12.dp))
+        Pill("Vidéos", { m.openVideos() }, selected = m.screen == Screen.Videos)
+        Pill("Classer", { m.screen = Screen.Classify }, selected = m.screen == Screen.Classify)
+        Pill("Réglages", { m.screen = Screen.Settings }, selected = m.screen == Screen.Settings)
+    }
+}
+
+// ---------- Connexion ----------
+
+@Composable
+fun LoginScreen(m: AppModel) {
+    val ctx = LocalContext.current
+    val dc = m.deviceCode
+    LazyColumn(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxSize()) {
+        item {
+            Spacer(Modifier.height(16.dp))
+            if (dc == null) {
+                Text("Connecte ton compte YouTube", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text("Accès en lecture seule à tes abonnements.", color = Muted)
+                Spacer(Modifier.height(20.dp))
+                Pill("Se connecter", { m.startLogin() }, selected = true, selectedColor = Accent)
+            } else {
+                Text("Sur ton téléphone ou ton ordinateur, ouvre", color = Muted)
+                Text(dc.verificationUrl, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text("et saisis ce code :", color = Muted)
+                Text(dc.userCode, fontSize = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
+                Spacer(Modifier.height(12.dp))
+                val qr = remember(dc.verificationUrl) { qrBitmap(dc.verificationUrl) }
+                Image(qr.asImageBitmap(), "QR code", Modifier.size(180.dp).clip(RoundedCornerShape(8.dp)))
+                Spacer(Modifier.height(12.dp))
+                Text("Choisis ton compte YouTube puis autorise l'accès. Cet écran se met à jour tout seul.", color = Muted)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("Copier le code", {
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("code", dc.userCode))
+                        Toast.makeText(ctx, "Code copié", Toast.LENGTH_SHORT).show()
+                    })
+                    Pill("Ouvrir la page", { openUrl(ctx, dc.verificationUrl) })
+                    Pill("Annuler", { m.cancelLogin() })
+                }
+            }
+        }
+    }
+}
+
+fun qrBitmap(text: String): Bitmap {
+    val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 360, 360)
+    val bmp = Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.RGB_565)
+    for (x in 0 until matrix.width) for (y in 0 until matrix.height) {
+        bmp.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+    }
+    return bmp
+}
+
+// ---------- Vidéos ----------
+
+@Composable
+fun VideosScreen(m: AppModel) {
+    val ctx = LocalContext.current
+    if (m.categories.isEmpty()) {
+        Text("Crée d'abord des catégories dans « Classer ».", color = Muted); return
+    }
+    Column {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            m.categories.forEach { c ->
+                Pill("${c.name}  ${m.channelsOf(c.id).size}", { m.selectCategory(c.id) }, selected = c.id == m.currentCat)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(1 to "24 h", 3 to "3 j", 7 to "7 j", 14 to "14 j", 30 to "30 j").forEach { (d, label) ->
+                Pill(label, { m.setPeriod(d) }, selected = m.days == d, small = true)
+            }
+            Pill("Actualiser", { m.loadVideos(true) }, small = true)
+            Text("${m.videos.size} vidéo(s)", color = Muted, fontSize = 13.sp)
+        }
+        Spacer(Modifier.height(12.dp))
+        val cat = m.currentCat
+        if (cat != null && m.channelsOf(cat).isEmpty()) {
+            Text("Aucune chaîne dans cette catégorie pour l'instant.", color = Muted)
+        } else if (m.videos.isEmpty() && m.loading == null) {
+            Text("Aucune vidéo sur cette période.", color = Muted)
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(240.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(m.videos, key = { it.id }) { v -> VideoCard(v) { openVideo(ctx, v.id) } }
+        }
+    }
+}
+
+@Composable
+fun VideoCard(v: Video, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Surface(
+        onClick = onClick,
+        color = if (focused) Panel2 else Color.Transparent,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(3.dp, if (focused) Accent else Color.Transparent),
+        modifier = Modifier.onFocusChanged { focused = it.isFocused },
+    ) {
+        Column(Modifier.padding(6.dp)) {
+            AsyncImage(
+                model = v.thumb, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Panel2),
+            )
+            Text(
+                v.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+            )
+            Text("${v.channel} · ${relative(v.date)}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+fun relative(t: Long): String {
+    val s = (System.currentTimeMillis() - t) / 1000
+    return when {
+        s < 3600 -> "il y a ${maxOf(1, s / 60)} min"
+        s < 86400 -> "il y a ${s / 3600} h"
+        else -> (s / 86400).let { "il y a $it jour${if (it > 1) "s" else ""}" }
+    }
+}
+
+// ---------- Classer ----------
+
+@Composable
+fun ClassifyScreen(m: AppModel) {
+    var newCat by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    var onlyUnclassified by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<Category?>(null) }
+    var deleting by remember { mutableStateOf<Category?>(null) }
+
+    val shown = m.subs.filter {
+        (query.isBlank() || it.title.contains(query, ignoreCase = true)) &&
+            (!onlyUnclassified || m.assign[it.id].isNullOrEmpty())
+    }
+    val unclassified = m.subs.count { m.assign[it.id].isNullOrEmpty() }
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                Text("Mes catégories", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                if (m.categories.isEmpty()) Text("Aucune catégorie.", color = Muted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    m.categories.forEach { c ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.background(Panel2, RoundedCornerShape(20.dp)).padding(start = 12.dp, end = 4.dp),
+                        ) {
+                            Text("${c.name} (${m.channelsOf(c.id).size})")
+                            TextButton({ renaming = c }) { Text("✎", color = Muted) }
+                            TextButton({ deleting = c }) { Text("✕", color = Muted) }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        newCat, { newCat = it }, singleLine = true,
+                        placeholder = { Text("Nouvelle catégorie (ex. Échecs)") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    Pill("Ajouter", { m.addCategory(newCat); newCat = "" }, selected = true, selectedColor = Accent)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Rechercher une chaîne…") })
+                Pill("Non classées ($unclassified)", { onlyUnclassified = !onlyUnclassified }, selected = onlyUnclassified, small = true)
+                Pill(if (m.subs.isEmpty()) "Charger mes abonnements" else "Recharger", { m.loadSubscriptions() }, small = true)
+                if (m.subs.isNotEmpty()) Text("${m.subs.size} abonnements", color = Muted, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            if (m.subs.isNotEmpty() && m.categories.isEmpty()) {
+                Text("Ajoute une catégorie, puis touche son nom à côté de chaque chaîne.", color = Muted)
+            }
+        }
+        items(shown, key = { it.id }) { ch ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            ) {
+                AsyncImage(
+                    ch.thumb, null,
+                    modifier = Modifier.size(40.dp).clip(CircleShape).background(Panel2),
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(ch.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        m.categories.forEach { c ->
+                            Pill(
+                                c.name, { m.toggle(ch.id, c.id) },
+                                selected = m.assign[ch.id]?.contains(c.id) == true,
+                                color = Color.Transparent, selectedColor = Ok, small = true,
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color = Color(0xFF262626))
+        }
+    }
+
+    renaming?.let { c ->
+        var name by remember(c.id) { mutableStateOf(c.name) }
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Renommer la catégorie") },
+            text = { OutlinedTextField(name, { name = it }, singleLine = true) },
+            confirmButton = { TextButton({ m.renameCategory(c.id, name); renaming = null }) { Text("Enregistrer") } },
+            dismissButton = { TextButton({ renaming = null }) { Text("Annuler") } },
+        )
+    }
+    deleting?.let { c ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Supprimer « ${c.name} » ?") },
+            text = { Text("Les chaînes restent dans tes abonnements YouTube.") },
+            confirmButton = { TextButton({ m.deleteCategory(c.id); deleting = null }) { Text("Supprimer") } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Annuler") } },
+        )
+    }
+}
+
+// ---------- Réglages ----------
+
+@Composable
+fun SettingsScreen(m: AppModel) {
+    var id by remember { mutableStateOf(m.store.clientId) }
+    var secret by remember { mutableStateOf(m.store.clientSecret) }
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                Text("Identifiants Google", fontWeight = FontWeight.Bold)
+                Text(
+                    "Client OAuth de type « TV et périphériques à saisie limitée » (voir le README). " +
+                        "Déjà rempli si l'APK a été compilé avec tes secrets GitHub.",
+                    color = Muted, fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(id, { id = it }, singleLine = true, label = { Text("ID client") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(secret, { secret = it }, singleLine = true, label = { Text("Code secret du client") }, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Pill("Enregistrer", {
+                    m.saveClient(id, secret)
+                    if (m.hasClient) m.screen = if (m.categories.isEmpty()) Screen.Classify else Screen.Videos
+                }, selected = true, selectedColor = Accent)
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                Text("Compte", fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (m.loggedIn) Pill("Se déconnecter", { m.logout() })
+                    Pill("Vider le cache des vidéos", { m.clearCache() })
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("Version ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+// ---------- Ouverture dans YouTube ----------
+
+private val youtubeApps = listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv", "com.google.android.youtube")
+
+fun openVideo(ctx: Context, id: String) {
+    val uri = Uri.parse("https://www.youtube.com/watch?v=$id")
+    val installed = youtubeApps.firstOrNull { isInstalled(ctx, it) }
+    val intent = Intent(Intent.ACTION_VIEW, uri).apply { installed?.let { setPackage(it) } }
+    try {
+        ctx.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (e2: ActivityNotFoundException) {
+            Toast.makeText(ctx, "Aucune appli pour ouvrir YouTube", Toast.LENGTH_LONG).show()
+        }
+    }
+}
+
+fun openUrl(ctx: Context, url: String) {
+    try {
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(ctx, "Pas de navigateur : ouvre $url sur ton téléphone", Toast.LENGTH_LONG).show()
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun isInstalled(ctx: Context, pkg: String) = try {
+    ctx.packageManager.getPackageInfo(pkg, 0); true
+} catch (e: PackageManager.NameNotFoundException) {
+    false
+}

@@ -1,0 +1,205 @@
+package io.github.pnicolas57.mytubedesk
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.UUID
+
+enum class Screen { Videos, Classify, Settings }
+
+class AppModel(app: Application) : AndroidViewModel(app) {
+    val store = Store(app)
+    private val api = YouTubeApi(store)
+
+    var screen by mutableStateOf(Screen.Videos)
+    var hasClient by mutableStateOf(store.clientId.isNotBlank() && store.clientSecret.isNotBlank())
+    var loggedIn by mutableStateOf(store.refreshToken != null)
+    var deviceCode by mutableStateOf<DeviceCode?>(null)
+
+    var categories by mutableStateOf(store.loadCategories())
+    var assign by mutableStateOf(store.loadAssign())
+    var subs by mutableStateOf(store.loadSubs())
+    var currentCat by mutableStateOf(store.currentCategory)
+    var days by mutableStateOf(store.days)
+    private val videoCache = store.loadVideoCache().toMutableMap()
+    var videos by mutableStateOf<List<Video>>(emptyList())
+
+    var loading by mutableStateOf<String?>(null)
+    var error by mutableStateOf<String?>(null)
+
+    private var loginJob: Job? = null
+
+    init {
+        if (categories.isEmpty()) screen = Screen.Classify
+        if (currentCat == null || categories.none { it.id == currentCat }) currentCat = categories.firstOrNull()?.id
+        refreshVideoList()
+        if (loggedIn && categories.isNotEmpty()) loadVideos(false)
+    }
+
+    // ---------- Connexion ----------
+    fun saveClient(id: String, secret: String) {
+        store.clientId = id; store.clientSecret = secret
+        hasClient = store.clientId.isNotBlank() && store.clientSecret.isNotBlank()
+        error = null
+    }
+
+    fun startLogin() {
+        loginJob?.cancel()
+        error = null
+        loginJob = viewModelScope.launch {
+            try {
+                var dc = api.startDeviceFlow()
+                deviceCode = dc
+                var interval = dc.interval
+                while (true) {
+                    delay(interval * 1000L)
+                    if (System.currentTimeMillis() > dc.expiresAt) {
+                        dc = api.startDeviceFlow(); deviceCode = dc; interval = dc.interval; continue
+                    }
+                    when (val r = api.poll(dc)) {
+                        PollResult.Pending -> {}
+                        PollResult.SlowDown -> interval += 5
+                        PollResult.Expired -> { dc = api.startDeviceFlow(); deviceCode = dc; interval = dc.interval }
+                        PollResult.Denied -> { error = "Connexion refusée sur la page Google."; break }
+                        is PollResult.Failed -> { error = r.message; break }
+                        PollResult.Success -> {
+                            loggedIn = true
+                            if (subs.isEmpty()) loadSubscriptions()
+                            else if (categories.isNotEmpty()) loadVideos(false)
+                            break
+                        }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = describe(e)
+            } finally {
+                deviceCode = null
+            }
+        }
+    }
+
+    fun cancelLogin() { loginJob?.cancel(); deviceCode = null }
+
+    fun logout() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { api.logout() }
+        loggedIn = false
+    }
+
+    // ---------- Abonnements ----------
+    fun loadSubscriptions() = viewModelScope.launch {
+        loading = "Récupération de tes abonnements…"; error = null
+        try {
+            subs = api.subscriptions(); store.saveSubs(subs)
+        } catch (e: Exception) { handle(e) }
+        loading = null
+    }
+
+    // ---------- Catégories ----------
+    fun addCategory(name: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        if (categories.any { it.name.equals(n, ignoreCase = true) }) { error = "Cette catégorie existe déjà."; return }
+        val c = Category(UUID.randomUUID().toString().take(8), n)
+        categories = categories + c
+        if (currentCat == null) selectCategoryId(c.id)
+        error = null
+        saveCats()
+    }
+
+    fun renameCategory(id: String, name: String) {
+        if (name.isBlank()) return
+        categories = categories.map { if (it.id == id) it.copy(name = name.trim()) else it }
+        saveCats()
+    }
+
+    fun deleteCategory(id: String) {
+        categories = categories.filter { it.id != id }
+        assign = assign.mapValues { it.value - id }.filterValues { it.isNotEmpty() }
+        if (currentCat == id) selectCategoryId(categories.firstOrNull()?.id)
+        saveCats(); refreshVideoList()
+    }
+
+    fun toggle(channelId: String, catId: String) {
+        val cur = assign[channelId] ?: emptySet()
+        val next = if (catId in cur) cur - catId else cur + catId
+        assign = if (next.isEmpty()) assign - channelId else assign + (channelId to next)
+        saveCats()
+    }
+
+    fun channelsOf(catId: String) = assign.filterValues { catId in it }.keys
+
+    private fun saveCats() { store.saveCategories(categories); store.saveAssign(assign) }
+
+    // ---------- Vidéos ----------
+    private fun selectCategoryId(id: String?) { currentCat = id; store.currentCategory = id }
+
+    fun selectCategory(id: String) {
+        selectCategoryId(id); refreshVideoList(); loadVideos(false)
+    }
+
+    fun setPeriod(d: Int) { days = d; store.days = d; refreshVideoList() }
+
+    fun openVideos() { screen = Screen.Videos; refreshVideoList(); loadVideos(false) }
+
+    private fun refreshVideoList() {
+        val cat = currentCat ?: run { videos = emptyList(); return }
+        val since = System.currentTimeMillis() - days * 86_400_000L
+        videos = channelsOf(cat).flatMap { videoCache[it]?.items ?: emptyList() }
+            .filter { it.date >= since }
+            .sortedByDescending { it.date }
+    }
+
+    fun loadVideos(force: Boolean) {
+        val cat = currentCat ?: return
+        val chans = channelsOf(cat).toList()
+        val now = System.currentTimeMillis()
+        val stale = chans.filter { force || (videoCache[it]?.time ?: 0) < now - CACHE_MS }
+        if (stale.isEmpty() || !loggedIn) return
+        viewModelScope.launch {
+            loading = "Chargement des vidéos de ${stale.size} chaîne(s)…"; error = null
+            try {
+                val sem = Semaphore(6)
+                coroutineScope {
+                    stale.map { ch ->
+                        async { sem.withPermit { videoCache[ch] = CachedVideos(System.currentTimeMillis(), api.latestVideos(ch)) } }
+                    }.awaitAll()
+                }
+            } catch (e: Exception) { handle(e) }
+            videoCache.keys.retainAll(assign.keys)
+            store.saveVideoCache(videoCache)
+            refreshVideoList()
+            loading = null
+        }
+    }
+
+    fun clearCache() { videoCache.clear(); store.clearVideoCache(); refreshVideoList() }
+
+    // ---------- Erreurs ----------
+    private fun handle(e: Exception) {
+        if (e is NeedLoginException) { loggedIn = false; error = "Ta connexion a expiré, reconnecte-toi."; return }
+        error = describe(e)
+    }
+
+    private fun describe(e: Exception): String = when {
+        e is ApiException && e.reason == "quotaExceeded" ->
+            "Quota quotidien de l'API YouTube atteint. Il se réinitialise à 9 h (heure de Paris)."
+        e is ApiException -> "Erreur YouTube : ${e.message}"
+        e is java.io.IOException -> "Pas de connexion Internet ou serveur injoignable."
+        else -> e.message ?: e.toString()
+    }
+
+    companion object { const val CACHE_MS = 30 * 60 * 1000L }
+}
