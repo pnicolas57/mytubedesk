@@ -92,7 +92,12 @@ const tok = JSON.parse(sessionStorage.getItem("yc.token") || "null");
 if (tok && tok.exp > Date.now()) { state.token = tok.token; state.tokenExp = tok.exp; }
 
 const VIDEO_TTL = 30 * 60 * 1000;   // vidéos en cache 30 min
-const PER_CHANNEL = 15;             // dernières vidéos lues par chaîne
+// Périodes proposées (en jours ; 0 = sans limite) et nombre de vidéos lues par chaîne.
+// Une requête coûte 1 unité de quota que l'on en lise 15 ou 50 : au-delà de 30 jours, on lit le maximum (50).
+const PERIODS = [[1, "24 h"], [3, "3 jours"], [7, "7 jours"], [14, "14 jours"], [30, "30 jours"],
+                 [90, "3 mois"], [180, "6 mois"], [365, "1 an"], [0, "Sans limite"]];
+const perChannel = () => (state.days === 0 || state.days > 30) ? 50 : 15;
+const cacheOk = (c) => c && Date.now() - c.t < VIDEO_TTL && (c.n || 15) >= perChannel();
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -162,11 +167,12 @@ async function loadSubscriptions() {
 
 async function channelVideos(chId, force) {
   const c = state.videoCache[chId];
-  if (!force && c && Date.now() - c.t < VIDEO_TTL) return c.items;
+  if (!force && cacheOk(c)) return c.items;
+  const n = perChannel();
   const uploads = "UU" + chId.slice(2); // playlist « uploads » de la chaîne
   let items = [];
   try {
-    const j = await api("playlistItems", { part: "snippet,contentDetails", playlistId: uploads, maxResults: String(PER_CHANNEL) });
+    const j = await api("playlistItems", { part: "snippet,contentDetails", playlistId: uploads, maxResults: String(n) });
     items = j.items
       .filter(it => it.snippet.title !== "Private video" && it.snippet.title !== "Deleted video")
       .map(it => ({
@@ -179,7 +185,7 @@ async function channelVideos(chId, force) {
   } catch (e) {
     if (e.status !== 404) throw e; // chaîne sans vidéos publiques
   }
-  state.videoCache[chId] = { t: Date.now(), items };
+  state.videoCache[chId] = { t: Date.now(), n, items };
   return items;
 }
 
@@ -187,7 +193,7 @@ async function loadCategoryVideos(force) {
   const cat = state.categories.find(c => c.id === state.currentCat);
   if (!cat) return;
   const chans = channelsOf(cat.id);
-  const needFetch = force || chans.some(ch => !state.videoCache[ch] || Date.now() - state.videoCache[ch].t >= VIDEO_TTL);
+  const needFetch = force || chans.some(ch => !cacheOk(state.videoCache[ch]));
   if (needFetch && !loggedIn()) return login(() => loadCategoryVideos(force));
   if (needFetch) { state.loading = `Chargement des vidéos de ${chans.length} chaîne(s)…`; render(); }
   try {
@@ -365,7 +371,7 @@ function renderVideos() {
   if (!state.categories.length) { el.innerHTML = `<p class="muted">Crée d'abord des catégories dans « Classer mes abonnements ».</p>`; return; }
   if (!state.categories.some(c => c.id === state.currentCat)) state.currentCat = state.categories[0].id;
   const chans = channelsOf(state.currentCat);
-  const since = Date.now() - state.days * 86400000;
+  const since = state.days ? Date.now() - state.days * 86400000 : 0;
   const vids = chans.flatMap(ch => state.videoCache[ch]?.items || [])
     .filter(v => new Date(v.date) >= since)
     .sort((a, b) => new Date(b.date) - new Date(a.date));
@@ -374,12 +380,13 @@ function renderVideos() {
       `<button data-cat="${c.id}" class="${c.id === state.currentCat ? "active" : ""}">${esc(c.name)} <span class="muted">${channelsOf(c.id).length}</span></button>`).join("")}</div>
     <div class="row">
       <label class="muted">Publiées depuis</label>
-      <select id="days">${[1, 3, 7, 14, 30].map(d => `<option value="${d}" ${d == state.days ? "selected" : ""}>${d === 1 ? "24 h" : d + " jours"}</option>`).join("")}</select>
+      <select id="days">${PERIODS.map(([d, l]) => `<option value="${d}" ${d == state.days ? "selected" : ""}>${l}</option>`).join("")}</select>
       <button id="refresh">Actualiser</button>
       <span class="muted">${vids.length} vidéo(s) · ${chans.length} chaîne(s)</span>
     </div>
     ${!chans.length ? `<p class="muted">Aucune chaîne dans cette catégorie pour l'instant.</p>` :
       !vids.length && !state.loading ? `<p class="muted">Aucune vidéo sur cette période.</p>` : ""}
+    ${perChannel() === 50 && chans.length ? `<p class="muted">Au plus les 50 dernières vidéos de chaque chaîne.</p>` : ""}
     <div class="grid">${vids.map(v => `
       <div class="card"><a href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener">
         <img loading="lazy" src="${esc(v.thumb)}" alt="">
@@ -387,7 +394,7 @@ function renderVideos() {
         <div class="m">${esc(v.ch)} · ${relDate(v.date)}</div>
       </a></div>`).join("")}</div>`;
   el.querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { state.currentCat = b.dataset.cat; render(); loadCategoryVideos(false); });
-  $("#days").onchange = (e) => { state.days = +e.target.value; render(); };
+  $("#days").onchange = (e) => { state.days = +e.target.value; render(); loadCategoryVideos(false); };
   $("#refresh").onclick = () => loadCategoryVideos(true);
 }
 
