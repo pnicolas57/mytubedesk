@@ -78,7 +78,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
-                Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Color.White) { App(model) }
+                // Fond transparent pendant la lecture intégrée, pour laisser voir l'image vidéo (voir Player.kt).
+                Surface(
+                    Modifier.fillMaxSize(),
+                    color = if (model.playing != null) Color.Transparent else Bg,
+                    contentColor = Color.White,
+                ) { App(model) }
             }
         }
     }

@@ -1,7 +1,11 @@
 package io.github.pnicolas57.mytubedesk
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.view.View
+import android.widget.FrameLayout
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
@@ -37,14 +41,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 private fun playerHtml(id: String) = """
 <!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>
+<style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}#p{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>
 </head><body><div id="p"></div>
 <script>
 var player;
 function onYouTubeIframeAPIReady() {
   player = new YT.Player('p', {
     width: '100%', height: '100%', videoId: '$id',
-    playerVars: { autoplay: 1, controls: 1, rel: 0, playsinline: 1, fs: 0, iv_load_policy: 3,
+    playerVars: { autoplay: 1, controls: 1, rel: 0, playsinline: 1, fs: 1, iv_load_policy: 3,
                   origin: 'https://pnicolas57.github.io' },
     events: {
       onReady: function (e) { e.target.playVideo(); },
@@ -66,9 +70,13 @@ fun PlayerScreen(videoId: String, onExit: () -> Unit) {
     val ctx = LocalContext.current
     val main = remember { Handler(Looper.getMainLooper()) }
     val focus = remember { FocusRequester() }
+    // Conteneur : la vue web, plus l'éventuelle vue « plein écran » fournie par le lecteur.
+    val container = remember(videoId) { FrameLayout(ctx).apply { setBackgroundColor(Color.TRANSPARENT) } }
     val web = remember(videoId) {
         WebView(ctx).apply {
-            setBackgroundColor(Color.BLACK)
+            // Fond transparent : sur Fire TV, l'image vidéo peut être affichée dans une couche placée
+            // derrière l'appli ; un fond opaque la cache (on entend le son sans voir l'image).
+            setBackgroundColor(Color.TRANSPARENT)
             // Les touches passent par Compose (voir onPreviewKeyEvent) et sont transmises au lecteur.
             isFocusable = false
             isFocusableInTouchMode = false
@@ -76,7 +84,23 @@ fun PlayerScreen(videoId: String, onExit: () -> Unit) {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                private var custom: View? = null
+                private var callback: CustomViewCallback? = null
+
+                // Plein écran du lecteur : la vidéo est alors affichée dans une vue Android à part.
+                override fun onShowCustomView(view: View, cb: CustomViewCallback) {
+                    custom?.let { container.removeView(it) }
+                    custom = view; callback = cb
+                    container.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+                }
+
+                override fun onHideCustomView() {
+                    custom?.let { container.removeView(it) }
+                    custom = null
+                    callback?.onCustomViewHidden(); callback = null
+                }
+            }
             addJavascriptInterface(object {
                 @JavascriptInterface
                 fun error(code: Int) = main.post {
@@ -93,9 +117,16 @@ fun PlayerScreen(videoId: String, onExit: () -> Unit) {
         }
     }
     BackHandler { onExit() }
+    val activity = ctx as? Activity
     DisposableEffect(web) {
+        // Fenêtre transparente pendant la lecture (même raison que le fond de la vue web).
+        val oldBackground = activity?.window?.decorView?.background
+        activity?.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        container.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         Toast.makeText(ctx, "OK : pause · ◀ ▶ : −10 s / +10 s · Retour : revenir à la liste", Toast.LENGTH_LONG).show()
         onDispose {
+            activity?.window?.setBackgroundDrawable(oldBackground)
+            container.removeAllViews()
             web.loadUrl("about:blank")
             web.destroy()
         }
@@ -119,6 +150,6 @@ fun PlayerScreen(videoId: String, onExit: () -> Unit) {
                 true
             },
     ) {
-        AndroidView({ web }, Modifier.fillMaxSize())
+        AndroidView({ container }, Modifier.fillMaxSize())
     }
 }
