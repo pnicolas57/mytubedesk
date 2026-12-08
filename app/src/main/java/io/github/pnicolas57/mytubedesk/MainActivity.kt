@@ -211,10 +211,6 @@ fun TextInput(
 
 @Composable
 fun App(m: AppModel) {
-    m.playing?.let { id ->
-        PlayerScreen(id, onExit = { m.playing = null })
-        return
-    }
     if (m.screen != Screen.Videos) BackHandler { m.openVideos() }
     Column(Modifier.fillMaxSize()) {
         TopBar(m)
@@ -319,7 +315,6 @@ fun qrBitmap(text: String): Bitmap {
 @Composable
 fun VideosScreen(m: AppModel) {
     val ctx = LocalContext.current
-    val tv = remember { isTv(ctx) }
     if (m.categories.isEmpty()) {
         Text("Crée d'abord des catégories dans « Classer ».", color = Muted); return
     }
@@ -364,8 +359,7 @@ fun VideosScreen(m: AppModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Sur TV : lecteur intégré, Retour revient ici. Sur téléphone : appli YouTube.
-            items(m.videos, key = { it.id }) { v -> VideoCard(v) { if (tv) m.playing = v.id else openVideo(ctx, v.id) } }
+            items(m.videos, key = { it.id }) { v -> VideoCard(v) { openVideo(ctx, v.id) } }
         }
     }
 }
