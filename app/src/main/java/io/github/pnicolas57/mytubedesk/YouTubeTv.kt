@@ -110,7 +110,10 @@ fun YouTubeTvScreen(onExit: () -> Unit) {
             }
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                // « Quitter YouTube » depuis l'accueil de YouTube TV : retour à MyTubeDesk.
+                override fun onCloseWindow(window: WebView?) = onExit()
+            }
             var attempt = 0
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
@@ -136,7 +139,7 @@ fun YouTubeTvScreen(onExit: () -> Unit) {
         }
     }
     DisposableEffect(Unit) {
-        Toast.makeText(ctx, "Touche Menu (☰) : revenir à MyTubeDesk", Toast.LENGTH_LONG).show()
+        Toast.makeText(ctx, "Pour revenir à MyTubeDesk : touche Menu (☰) ou appui long sur Retour", Toast.LENGTH_LONG).show()
         web.requestFocus()
         web.onResume()
         onDispose {
