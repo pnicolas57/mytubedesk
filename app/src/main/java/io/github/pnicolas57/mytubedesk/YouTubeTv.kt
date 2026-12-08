@@ -41,6 +41,14 @@ private val tvUserAgents = listOf(
 
 @SuppressLint("ViewConstructor")
 private class TvWebView(ctx: Context, private val onExit: () -> Unit) : WebView(ctx) {
+    // YouTube TV occupe exactement l'écran : on bloque tout défilement de la page,
+    // sinon la WebView remonte pour montrer le champ qui a le focus et décale l'image.
+    override fun scrollTo(x: Int, y: Int) = super.scrollTo(0, 0)
+    override fun overScrollBy(
+        deltaX: Int, deltaY: Int, scrollX: Int, scrollY: Int, scrollRangeX: Int, scrollRangeY: Int,
+        maxOverScrollX: Int, maxOverScrollY: Int, isTouchEvent: Boolean,
+    ) = false
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val js = when (event.keyCode) {
             KeyEvent.KEYCODE_MENU -> {
@@ -78,45 +86,63 @@ private class TvWebView(ctx: Context, private val onExit: () -> Unit) : WebView(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun YouTubeTvScreen(onExit: () -> Unit) {
+fun YouTubeTvScreen(videoId: String?, onExit: () -> Unit) {
     val ctx = LocalContext.current
-    val web = remember {
+    val startUrl = if (videoId != null) "$TV_URL#/watch?v=$videoId" else TV_URL
+    val web = remember(videoId) {
         TvWebView(ctx, onExit).apply {
             setBackgroundColor(Color.BLACK)
             isFocusable = true
             isFocusableInTouchMode = true
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
                 mediaPlaybackRequiresUserGesture = false
-                loadWithOverviewMode = true
-                useWideViewPort = true
+                // Fenêtre de la page = taille réelle de l'écran (sinon 980 px de large et image décalée).
+                loadWithOverviewMode = false
+                useWideViewPort = false
+                setSupportZoom(false)
                 userAgentString = tvUserAgents[0]
             }
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                // « Quitter YouTube » depuis l'accueil de YouTube TV : retour à MyTubeDesk.
+                override fun onCloseWindow(window: WebView?) = onExit()
+            }
             var attempt = 0
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
 
                 override fun onPageFinished(view: WebView, url: String) {
+                    view.evaluateJavascript(
+                        "(function(){var s=document.createElement('style');" +
+                            "s.textContent='html,body{overflow:hidden!important;width:100%;height:100%;margin:0}';" +
+                            "document.head.appendChild(s);window.scrollTo(0,0);" +
+                            "window.addEventListener('scroll',function(){window.scrollTo(0,0);});})();",
+                        null,
+                    )
                     // Renvoyé vers le site classique : cette identité n'est pas reconnue comme un téléviseur.
                     val onTv = url.contains("youtube.com/tv") || !url.contains("youtube.com")
                     if (!onTv && attempt < tvUserAgents.size - 1) {
                         attempt++
                         view.settings.userAgentString = tvUserAgents[attempt]
-                        view.loadUrl(TV_URL)
+                        view.loadUrl(startUrl)
                     }
                 }
             }
-            loadUrl(TV_URL)
+            loadUrl(startUrl)
         }
     }
-    DisposableEffect(Unit) {
-        Toast.makeText(ctx, "Touche Menu (☰) : revenir à MyTubeDesk", Toast.LENGTH_LONG).show()
+    DisposableEffect(web) {
+        val hint = if (videoId != null) "Retour : revenir à la liste des vidéos"
+        else "Pour revenir à MyTubeDesk : touche Menu (☰) ou appui long sur Retour"
+        Toast.makeText(ctx, hint, Toast.LENGTH_LONG).show()
         web.requestFocus()
         web.onResume()
         onDispose {

@@ -13,6 +13,7 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -72,6 +73,30 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.onResume()
+    }
+
+    // Sortie de YouTube TV gérée avant la page web, pour qu'elle marche toujours :
+    // touche Menu (☰), ou appui long sur Retour.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (model.screen == Screen.YouTube) {
+            val exit = when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU -> true
+                // Vidéo lancée depuis la liste : Retour revient directement à la liste.
+                KeyEvent.KEYCODE_BACK -> model.tvVideo != null || (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0)
+                else -> false
+            }
+            if (exit) {
+                if (event.action == KeyEvent.ACTION_UP || event.repeatCount > 0) model.openVideos()
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    // En quittant l'appli (bouton Accueil), on ne reste pas bloqué dans YouTube TV à la réouverture.
+    override fun onStop() {
+        super.onStop()
+        if (model.screen == Screen.YouTube) model.openVideos()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -213,7 +238,7 @@ fun TextInput(
 fun App(m: AppModel) {
     if (m.screen == Screen.YouTube) {
         // YouTube TV en plein écran ; la touche Menu (☰) ramène aux vidéos.
-        YouTubeTvScreen(onExit = { m.openVideos() })
+        YouTubeTvScreen(videoId = m.tvVideo, onExit = { m.openVideos() })
         return
     }
     if (m.screen != Screen.Videos) BackHandler { m.openVideos() }
@@ -247,7 +272,7 @@ fun TopBar(m: AppModel) {
         Pill("Classer", { m.screen = Screen.Classify }, selected = m.screen == Screen.Classify, small = true)
         Pill("Réglages", { m.screen = Screen.Settings }, selected = m.screen == Screen.Settings, small = true)
         val tv = isTv(LocalContext.current)
-        if (tv) Pill("▶ YouTube", { m.screen = Screen.YouTube }, small = true)
+        if (tv) Pill("▶ YouTube", { m.openYouTube() }, small = true)
         m.update?.let { u ->
             Pill("⬆ Mettre à jour (${u.versionName})", { m.screen = Screen.Settings; m.startUpdate() }, selected = true, selectedColor = Ok)
         }
@@ -322,6 +347,7 @@ fun qrBitmap(text: String): Bitmap {
 @Composable
 fun VideosScreen(m: AppModel) {
     val ctx = LocalContext.current
+    val tv = remember { isTv(ctx) }
     if (m.categories.isEmpty()) {
         Text("Crée d'abord des catégories dans « Classer ».", color = Muted); return
     }
@@ -366,7 +392,8 @@ fun VideosScreen(m: AppModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            items(m.videos, key = { it.id }) { v -> VideoCard(v) { openVideo(ctx, v.id) } }
+            // Sur TV, la vidéo se lit dans MyTubeDesk (YouTube TV intégré) ; sur téléphone, dans l'appli YouTube.
+            items(m.videos, key = { it.id }) { v -> VideoCard(v) { if (tv) m.playInApp(v.id) else openVideo(ctx, v.id) } }
         }
     }
 }
