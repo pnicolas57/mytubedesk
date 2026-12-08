@@ -113,7 +113,7 @@ function initTokenClient() {
   if (tokenClient || !state.clientId || !window.google?.accounts?.oauth2) return !!tokenClient;
   tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: state.clientId,
-    scope: "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/drive.appdata",
+    scope: "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/drive.file",
     callback: (resp) => {
       if (resp.error) { setError("Connexion refusée : " + resp.error); return; }
       state.token = resp.access_token;
@@ -253,7 +253,8 @@ function saveCats() {
   schedulePush();
 }
 
-// ---------- Synchro : fichier privé dans l'espace « appData » de Google Drive ----------
+// ---------- Synchro : fichier mytubedesk.json dans « Mon Drive » ----------
+// Accès drive.file : seuls les fichiers créés par MyTubeDesk (page web ou TV, même projet Google) sont visibles.
 // Même fichier que l'appli Android : classe ici, retrouve tes catégories sur la TV.
 const SYNC_NAME = "mytubedesk.json";
 async function gfetch(url, opts = {}) {
@@ -268,8 +269,8 @@ async function gfetch(url, opts = {}) {
   return text ? JSON.parse(text) : {};
 }
 async function syncFileId() {
-  const q = encodeURIComponent(`name='${SYNC_NAME}'`);
-  const j = await gfetch(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id)`);
+  const q = encodeURIComponent(`name='${SYNC_NAME}' and trashed=false`);
+  const j = await gfetch(`https://www.googleapis.com/drive/v3/files?q=${q}&orderBy=modifiedTime%20desc&fields=files(id)`);
   return j.files?.[0]?.id || null;
 }
 function payload() { return { version: 1, updatedAt: state.updatedAt, categories: state.categories, assign: state.assign }; }
@@ -280,7 +281,7 @@ async function pushSync() {
     await gfetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body });
   } else {
     const b = "mytubedesk" + Date.now();
-    const meta = JSON.stringify({ name: SYNC_NAME, parents: ["appDataFolder"] });
+    const meta = JSON.stringify({ name: SYNC_NAME, description: "Catégories MyTubeDesk, synchronisées entre la TV et la page web. Ne pas supprimer." });
     await gfetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
       method: "POST", headers: { "Content-Type": "multipart/related; boundary=" + b },
       body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`
@@ -315,7 +316,7 @@ async function pull() {
 }
 function syncError(e) {
   if (e.message === "NEED_LOGIN") return "Synchro : reconnecte-toi.";
-  if (e.status === 403 && /insufficient|scope/i.test(e.message + e.reason)) return "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'espace privé de l'appli.";
+  if (e.status === 403 && /insufficient|scope/i.test(e.message + e.reason)) return "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'accès au fichier de synchro sur ton Google Drive.";
   if (e.reason === "accessNotConfigured" || /Drive API/i.test(e.message)) return "Synchro inactive : active « Google Drive API » dans ton projet Google Cloud.";
   return "Synchro impossible : " + e.message;
 }
@@ -504,7 +505,7 @@ function renderSettings() {
     </div>
     <div class="box">
       <div class="row"><strong>Synchronisation</strong></div>
-      <p class="muted">Tes catégories sont enregistrées dans l'espace privé de l'appli sur ton compte Google, partagé avec l'appli Android / Fire TV.</p>
+      <p class="muted">Tes catégories sont enregistrées dans un fichier mytubedesk.json sur ton Google Drive, partagé avec l'appli Android / Fire TV.</p>
       <p>${esc(state.syncStatus || "")}</p>
       <div class="row"><button id="syncNow">Synchroniser maintenant</button></div>
     </div>

@@ -45,7 +45,7 @@ Une nouvelle version s'installe par-dessus l'ancienne, tes catégories sont cons
 
 ## 4. Classer depuis ton PC (synchronisation)
 
-Tes catégories sont enregistrées dans l'espace privé de l'appli sur ton compte Google Drive (invisible dans ton Drive, inaccessible aux autres applis, rien dans le dépôt public). Toutes tes installations les partagent : classe sur ton PC ou ton téléphone, la TV les récupère à son ouverture.
+Tes catégories sont enregistrées dans un fichier `mytubedesk.json` à la racine de ton Google Drive (ne le supprime pas). L'appli n'a accès qu'aux fichiers qu'elle a créés, jamais au reste de ton Drive, et rien n'est mis dans le dépôt public. Google refuse l'espace caché « données d'application » pour la connexion par code utilisée sur TV, d'où ce fichier visible. Toutes tes installations les partagent : classe sur ton PC ou ton téléphone, la TV les récupère à son ouverture.
 
 Pour classer sur PC, ouvre simplement **https://pnicolas57.github.io/mytubedesk/** dans ton navigateur (rien à installer). Une seule fois :
 1. Active la page : dépôt GitHub > **Settings** > **Pages** > Source : **GitHub Actions**. Puis onglet **Actions** > **Appli web (GitHub Pages)** > **Run workflow**.

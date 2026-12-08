@@ -532,7 +532,7 @@ fun SettingsScreen(m: AppModel) {
             Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(14.dp)) {
                 Text("Compte", fontWeight = FontWeight.Bold)
                 Text(
-                    "Tes catégories sont enregistrées dans l'espace privé de l'appli sur ton compte Google : " +
+                    "Tes catégories sont enregistrées dans un fichier mytubedesk.json sur ton Google Drive : " +
                         "classe sur ton téléphone ou ton PC, elles arrivent toutes seules sur la TV.",
                     color = Muted, fontSize = 13.sp,
                 )
