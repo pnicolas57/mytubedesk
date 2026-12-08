@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -41,10 +44,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 // Vidéo noire muette d'une demi-seconde (1,5 Ko), utilisée pour contourner un bug de Fire OS (voir warmup()).
 private const val WARMUP_MP4 = "data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAM2bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAfQAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAmB0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAAfQAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAAAkAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAH0AAAAAAABAAAAAAHYbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAFABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABg21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAUNzdGJsAAAAt3N0c2QAAAAAAAAAAQAAAKdhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAJABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALWF2Y0MBQsAK/+EAFmdCwAraEf58BEAAAAMAQAAABQPEiagBAARozjyAAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAALCAAACwgAAAAGHN0dHMAAAAAAAAAAQAAAAUAAAQAAAAAFHN0c3MAAAAAAAAAAQAAAAEAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAUAAAABAAAAKHN0c3oAAAAAAAAAAAAAAAUAAAKaAAAACgAAAAoAAAAKAAAACgAAABRzdGNvAAAAAAAAAAEAAANmAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2MC4xNi4xMDAAAAAIZnJlZQAAAsptZGF0AAACewYF//933EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NCByMzEwOCAzMWUxOWY5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyMyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTAgcmVmPTEgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MToweDEgbWU9aGV4IHN1Ym1lPTIgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MCBtZV9yYW5nZT0xNiBjaHJvbWFfbWU9MSB0cmVsbGlzPTAgOHg4ZGN0PTAgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9MCB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIHN0aXRjaGFibGU9MSBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MCB3ZWlnaHRwPTAga2V5aW50PTI1MCBrZXlpbnRfbWluPTEwIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9MTAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAAF2WIhAS///8PRQABIF8nJyddddddddeAAAAABkGaIBLxsAAAAAZBmkAS8bAAAAAGQZpgEfGwAAAABkGagBDxsA=="
 
-private fun playerHtml(id: String, fireTv: Boolean) = """
+private fun playerHtml(id: String, fireTv: Boolean, quality: Int) = """
 <!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}#p{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>
+<style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}#p{position:fixed;left:0;top:0;width:100vw;height:100vh;border:0}</style>
 </head><body><div id="p"></div>
 <script>
 var player;
@@ -54,13 +57,26 @@ function onYouTubeIframeAPIReady() {
     playerVars: { autoplay: 1, controls: 1, rel: 0, playsinline: 1, fs: 1, iv_load_policy: 3,
                   origin: 'https://pnicolas57.github.io' },
     events: {
-      onReady: function (e) { e.target.playVideo(); },
+      onReady: function (e) { mtApply(); e.target.playVideo(); },
       onError: function (e) { MyTube.error(e.data); },
       onStateChange: function (e) { if (e.data === 0) MyTube.ended(); }
     }
   });
 }
 function mtToggle() { if (!player) return; if (player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo(); }
+// Qualité : YouTube choisit la définition d'après la taille du lecteur. Pour la limiter (ex. 720p),
+// le lecteur est dimensionné à cette définition puis agrandi à l'écran par une mise à l'échelle CSS.
+var Q = $quality; // 0 = automatique (taille de l'écran)
+function mtApply() {
+  var el = document.getElementById('p'); if (!el) return;
+  var W = window.innerWidth, H = window.innerHeight;
+  if (!Q) { el.style.cssText = 'position:fixed;left:0;top:0;border:0;width:' + W + 'px;height:' + H + 'px;transform:none'; return; }
+  var h = Q / (window.devicePixelRatio || 1), w = h * 16 / 9, s = Math.min(W / w, H / h);
+  el.style.cssText = 'position:fixed;border:0;transform-origin:0 0;width:' + w + 'px;height:' + h + 'px;' +
+    'left:' + ((W - w * s) / 2) + 'px;top:' + ((H - h * s) / 2) + 'px;transform:scale(' + s + ')';
+}
+function mtSetQuality(q) { Q = q; mtApply(); }
+window.addEventListener('resize', mtApply);
 function mtSeek(d) { if (!player) return; player.seekTo(Math.max(0, player.getCurrentTime() + d), true); }
 </script>
 <script>
@@ -86,12 +102,18 @@ if ($fireTv) warmup(loadYouTube); else loadYouTube();
 </body></html>
 """.trimIndent()
 
+/** Qualités proposées, de la plus basse à la plus haute ; 0 = automatique. */
+val videoQualities = listOf(360, 480, 720, 1080, 0)
+
+fun qualityLabel(q: Int) = if (q == 0) "Auto" else "${q}p"
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun PlayerScreen(videoId: String, onExit: () -> Unit) {
+fun PlayerScreen(videoId: String, quality: Int, onQuality: (Int) -> Unit, onExit: () -> Unit) {
     val ctx = LocalContext.current
     val main = remember { Handler(Looper.getMainLooper()) }
     val focus = remember { FocusRequester() }
+    var current by remember { mutableIntStateOf(quality) }
     // Conteneur : la vue web, plus l'éventuelle vue « plein écran » fournie par le lecteur.
     val container = remember(videoId) { FrameLayout(ctx).apply { setBackgroundColor(Color.TRANSPARENT) } }
     val web = remember(videoId) {
@@ -135,7 +157,7 @@ fun PlayerScreen(videoId: String, onExit: () -> Unit) {
                 @JavascriptInterface
                 fun ended() = main.post { onExit() }
             }, "MyTube")
-            loadDataWithBaseURL("https://pnicolas57.github.io/mytubedesk/", playerHtml(videoId, isTv(ctx)), "text/html", "utf-8", null)
+            loadDataWithBaseURL("https://pnicolas57.github.io/mytubedesk/", playerHtml(videoId, isTv(ctx), quality), "text/html", "utf-8", null)
         }
     }
     BackHandler { onExit() }
@@ -145,7 +167,7 @@ fun PlayerScreen(videoId: String, onExit: () -> Unit) {
         val oldBackground = activity?.window?.decorView?.background
         activity?.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         container.addView(web, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        Toast.makeText(ctx, "OK : pause · ◀ ▶ : −10 s / +10 s · Retour : revenir à la liste", Toast.LENGTH_LONG).show()
+        Toast.makeText(ctx, "OK : pause · ◀ ▶ : −10 s / +10 s · ▲ ▼ : qualité (${qualityLabel(quality)}) · Retour : liste", Toast.LENGTH_LONG).show()
         onDispose {
             activity?.window?.setBackgroundDrawable(oldBackground)
             container.removeAllViews()
@@ -166,6 +188,14 @@ fun PlayerScreen(videoId: String, onExit: () -> Unit) {
                     Key.MediaPause -> "player && player.pauseVideo()"
                     Key.DirectionRight, Key.MediaFastForward -> "mtSeek(10)"
                     Key.DirectionLeft, Key.MediaRewind -> "mtSeek(-10)"
+                    // ▲ / ▼ : qualité supérieure / inférieure pendant la lecture.
+                    Key.DirectionUp, Key.DirectionDown -> {
+                        val i = videoQualities.indexOf(current).coerceAtLeast(0)
+                        val next = videoQualities[(i + if (e.key == Key.DirectionUp) 1 else -1).coerceIn(0, videoQualities.lastIndex)]
+                        current = next; onQuality(next)
+                        Toast.makeText(ctx, "Qualité : ${qualityLabel(next)}", Toast.LENGTH_SHORT).show()
+                        "mtSetQuality($next)"
+                    }
                     else -> return@onPreviewKeyEvent false
                 }
                 web.evaluateJavascript(js, null)

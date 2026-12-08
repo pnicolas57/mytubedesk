@@ -217,7 +217,7 @@ fun TextInput(
 @Composable
 fun App(m: AppModel) {
     m.playing?.let { id ->
-        PlayerScreen(id, onExit = { m.playing = null })
+        PlayerScreen(id, m.videoQuality, onQuality = { m.setQuality(it) }, onExit = { m.playing = null })
         return
     }
     if (m.screen != Screen.Videos) BackHandler { m.openVideos() }
@@ -585,6 +585,21 @@ fun SettingsScreen(m: AppModel) {
                     if (m.loggedIn && !m.syncEnabled) Pill("Activer la synchro", { m.startSyncLogin() }, selected = true, selectedColor = Accent)
                     if (m.loggedIn) Pill("Se déconnecter", { m.logout() })
                     Pill("Vider le cache des vidéos", { m.clearCache() })
+                }
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(14.dp)) {
+                Text("Qualité vidéo", fontWeight = FontWeight.Bold)
+                Text(
+                    "Si la vidéo saccade ou recharge, baisse la qualité. Pendant la lecture sur TV : ▲ / ▼.",
+                    color = Muted, fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    videoQualities.forEach { q ->
+                        Pill(qualityLabel(q), { m.setQuality(q) }, selected = m.videoQuality == q, small = true)
+                    }
                 }
             }
         }

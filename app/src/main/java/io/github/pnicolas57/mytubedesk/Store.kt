@@ -63,6 +63,11 @@ class Store(context: Context) {
     /** Vrai si la synchro est autorisée (seconde connexion faite). */
     val syncGranted: Boolean get() = driveRefreshToken != null
 
+    /** Qualité vidéo choisie (360, 480, 720, 1080 ; 0 = auto ; -1 = valeur par défaut). */
+    var videoQuality: Int
+        get() = p.getInt("videoQuality", -1)
+        set(v) = p.edit().putInt("videoQuality", v).apply()
+
     /** Date de la dernière modification des catégories (pour la synchro). */
     var updatedAt: Long
         get() = p.getLong("updatedAt", 0)
