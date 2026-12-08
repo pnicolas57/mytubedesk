@@ -1,0 +1,129 @@
+package io.github.pnicolas57.mytubedesk
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.view.KeyEvent
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+
+/**
+ * L'interface officielle « YouTube pour TV » (youtube.com/tv) affichée dans l'appli.
+ * Ce n'est pas une intégration officielle : Google ne sert cette interface qu'aux téléviseurs,
+ * d'où l'identité de navigateur « TV ». Si Google renvoie vers le site classique, on essaie
+ * l'identité suivante.
+ *
+ * Télécommande : flèches, OK et Retour pilotent YouTube ; la touche Menu (☰) revient à MyTubeDesk.
+ */
+private const val TV_URL = "https://www.youtube.com/tv"
+
+private val tvUserAgents = listOf(
+    // Appli YouTube de Fire TV (moteur Cobalt)
+    "Mozilla/5.0 (Linux armeabi-v7a; Android 9) Cobalt/22.lts.4.307142-gold (unlike Gecko) v8/8.8.278.17-jit gles " +
+        "Starboard/13, Amazon_ATV_mediatek8695_2019/NS6294 (Amazon, AFTMM, Wireless) com.amazon.firetv.youtube/22.3.r2.v66.0",
+    // Téléviseur Samsung (Tizen)
+    "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) 76.0.3809.146/6.0 TV Safari/537.36",
+    // Téléviseur LG (webOS)
+    "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/79.0.3945.79 Safari/537.36 WebAppManager",
+)
+
+@SuppressLint("ViewConstructor")
+private class TvWebView(ctx: Context, private val onExit: () -> Unit) : WebView(ctx) {
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val js = when (event.keyCode) {
+            KeyEvent.KEYCODE_MENU -> {
+                if (event.action == KeyEvent.ACTION_UP) onExit()
+                return true
+            }
+            // Retour : YouTube TV attend la touche Échap (27) pour revenir en arrière.
+            KeyEvent.KEYCODE_BACK -> 27
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> 179
+            KeyEvent.KEYCODE_MEDIA_PLAY -> 250
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> 19
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> 228
+            KeyEvent.KEYCODE_MEDIA_REWIND -> 227
+            else -> return super.dispatchKeyEvent(event)
+        }
+        sendKey(js, event.action == KeyEvent.ACTION_DOWN)
+        return true
+    }
+
+    private fun sendKey(code: Int, down: Boolean) {
+        val type = if (down) "keydown" else "keyup"
+        evaluateJavascript(
+            """
+            (function(){
+              var e = new KeyboardEvent('$type', {bubbles: true, cancelable: true});
+              Object.defineProperty(e, 'keyCode', {get: function(){ return $code; }});
+              Object.defineProperty(e, 'which', {get: function(){ return $code; }});
+              (document.activeElement || document.body).dispatchEvent(e);
+            })();
+            """.trimIndent(),
+            null,
+        )
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun YouTubeTvScreen(onExit: () -> Unit) {
+    val ctx = LocalContext.current
+    val web = remember {
+        TvWebView(ctx, onExit).apply {
+            setBackgroundColor(Color.BLACK)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                userAgentString = tvUserAgents[0]
+            }
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            webChromeClient = WebChromeClient()
+            var attempt = 0
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    // Renvoyé vers le site classique : cette identité n'est pas reconnue comme un téléviseur.
+                    val onTv = url.contains("youtube.com/tv") || !url.contains("youtube.com")
+                    if (!onTv && attempt < tvUserAgents.size - 1) {
+                        attempt++
+                        view.settings.userAgentString = tvUserAgents[attempt]
+                        view.loadUrl(TV_URL)
+                    }
+                }
+            }
+            loadUrl(TV_URL)
+        }
+    }
+    DisposableEffect(Unit) {
+        Toast.makeText(ctx, "Touche Menu (☰) : revenir à MyTubeDesk", Toast.LENGTH_LONG).show()
+        web.requestFocus()
+        web.onResume()
+        onDispose {
+            web.onPause()
+            CookieManager.getInstance().flush()
+            web.destroy()
+        }
+    }
+    AndroidView({ web }, Modifier.fillMaxSize())
+}
