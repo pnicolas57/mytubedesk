@@ -172,8 +172,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         })
         .put("assign", org.json.JSONObject().apply { assign.forEach { (k, v) -> put(k, org.json.JSONArray(v.toList())) } })
 
-    private val noSyncMessage = "Synchro inactive : Google n'a pas autorisé l'accès Drive à la connexion. " +
-        "Tes catégories restent enregistrées sur cet appareil."
+    private val noSyncMessage = "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'accès " +
+        "au fichier de synchro sur ton Google Drive. Tes catégories restent enregistrées sur cet appareil."
 
     private fun schedulePush() {
         if (!loggedIn || !store.syncGranted) return
@@ -234,7 +234,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun syncError(e: Exception): String = when {
         e is ApiException && (e.reason == "insufficientPermissions" || e.reason == "ACCESS_TOKEN_SCOPE_INSUFFICIENT" ||
             e.message?.contains("insufficient", true) == true) ->
-            "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'accès à l'espace privé de l'appli."
+            "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'accès au fichier de synchro sur ton Google Drive."
         e is ApiException && (e.reason == "accessNotConfigured" || e.message?.contains("Drive API", true) == true) ->
             "Synchro inactive : active « Google Drive API » dans ton projet Google Cloud."
         else -> "Synchro impossible : ${describe(e)}"

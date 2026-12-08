@@ -37,7 +37,7 @@ sealed class PollResult {
  */
 class YouTubeApi(private val store: Store) {
     private val youtubeScope = "https://www.googleapis.com/auth/youtube.readonly"
-    private val driveScope = "https://www.googleapis.com/auth/drive.appdata"
+    private val driveScope = "https://www.googleapis.com/auth/drive.file"
 
     /**
      * Demande un code de connexion. Si Google refuse l'accès Drive (synchro) pour ce client,
@@ -89,7 +89,7 @@ class YouTubeApi(private val store: Store) {
         store.accessToken = j.getString("access_token")
         store.accessExpiry = System.currentTimeMillis() + (j.optLong("expires_in", 3600) - 60) * 1000
         j.optString("refresh_token").takeIf { it.isNotBlank() }?.let { store.refreshToken = it }
-        j.optString("scope").takeIf { it.isNotBlank() }?.let { store.syncGranted = it.contains("drive.appdata") }
+        j.optString("scope").takeIf { it.isNotBlank() }?.let { store.syncGranted = it.contains("drive.file") }
     }
 
     private fun token(forceRefresh: Boolean = false): String {
@@ -138,12 +138,14 @@ class YouTubeApi(private val store: Store) {
 
     private fun parse(s: String) = runCatching { JSONObject(s) }.getOrElse { JSONObject() }
 
-    // ---------- Synchro : fichier privé dans l'espace « appData » de Google Drive ----------
+    // ---------- Synchro : fichier mytubedesk.json dans « Mon Drive » ----------
+    // Accès drive.file : l'appli ne voit que les fichiers créés par MyTubeDesk (TV ou page web, même projet Google),
+    // jamais le reste du Drive. L'espace caché « appData » est refusé par Google pour la connexion par code (TV).
     private val syncName = "mytubedesk.json"
 
     private fun syncFileId(): String? {
-        val q = URLEncoder.encode("name='$syncName'", "UTF-8")
-        val j = parse(request("GET", "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=$q&fields=files(id)"))
+        val q = URLEncoder.encode("name='$syncName' and trashed=false", "UTF-8")
+        val j = parse(request("GET", "https://www.googleapis.com/drive/v3/files?q=$q&orderBy=modifiedTime%20desc&fields=files(id)"))
         return j.optJSONArray("files")?.optJSONObject(0)?.optString("id")?.ifBlank { null }
     }
 
@@ -160,7 +162,8 @@ class YouTubeApi(private val store: Store) {
             request("POST", "https://www.googleapis.com/upload/drive/v3/files/$id?uploadType=media", bytes, "application/json", "PATCH")
         } else {
             val boundary = "mytubedesk" + System.currentTimeMillis()
-            val meta = JSONObject().put("name", syncName).put("parents", org.json.JSONArray().put("appDataFolder"))
+            val meta = JSONObject().put("name", syncName)
+                .put("description", "Catégories MyTubeDesk, synchronisées entre la TV et la page web. Ne pas supprimer.")
             val body = ("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n" +
                 "--$boundary\r\nContent-Type: application/json\r\n\r\n").toByteArray() + bytes + "\r\n--$boundary--".toByteArray()
             request("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", body, "multipart/related; boundary=$boundary")
