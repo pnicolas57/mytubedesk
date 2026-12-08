@@ -23,6 +23,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -213,7 +214,7 @@ fun App(m: AppModel) {
     if (m.screen != Screen.Videos) BackHandler { m.openVideos() }
     Column(Modifier.fillMaxSize()) {
         TopBar(m)
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
             m.error?.let { Banner(it, true) }
             m.loading?.let { Banner(it, false) }
             when {
@@ -230,16 +231,16 @@ fun App(m: AppModel) {
 @Composable
 fun TopBar(m: AppModel) {
     FlowRow(
-        Modifier.fillMaxWidth().background(Panel).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().background(Panel).padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("MyTube", fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        Text("Desk", fontWeight = FontWeight.Bold, fontSize = 20.sp, color = Accent, modifier = Modifier.padding(end = 12.dp))
-        Pill("Vidéos", { m.openVideos() }, selected = m.screen == Screen.Videos)
-        Pill("Classer", { m.screen = Screen.Classify }, selected = m.screen == Screen.Classify)
-        Pill("Réglages", { m.screen = Screen.Settings }, selected = m.screen == Screen.Settings)
+        Text("MyTube", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text("Desk", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Accent, modifier = Modifier.padding(end = 12.dp))
+        Pill("Vidéos", { m.openVideos() }, selected = m.screen == Screen.Videos, small = true)
+        Pill("Classer", { m.screen = Screen.Classify }, selected = m.screen == Screen.Classify, small = true)
+        Pill("Réglages", { m.screen = Screen.Settings }, selected = m.screen == Screen.Settings, small = true)
         m.update?.let { u ->
             Pill("⬆ Mettre à jour (${u.versionName})", { m.screen = Screen.Settings; m.startUpdate() }, selected = true, selectedColor = Ok)
         }
@@ -317,26 +318,35 @@ fun VideosScreen(m: AppModel) {
     if (m.categories.isEmpty()) {
         Text("Crée d'abord des catégories dans « Classer ».", color = Muted); return
     }
+    var choosingPeriod by remember { mutableStateOf(false) }
     Column {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            m.categories.forEach { c ->
-                Pill("${c.name}  ${m.channelsOf(c.id).size}", { m.selectCategory(c.id) }, selected = c.id == m.currentCat)
+        // Une seule ligne : catégories (défilent à la télécommande), puis période, Live et actualisation.
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            items(m.categories, key = { it.id }) { c ->
+                Pill(c.name, { m.selectCategory(c.id) }, selected = c.id == m.currentCat, small = true)
             }
         }
-        Spacer(Modifier.height(10.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            listOf(1 to "24 h", 3 to "3 j", 7 to "7 j", 14 to "14 j", 30 to "30 j", 90 to "3 mois", 180 to "6 mois", 365 to "1 an", 0 to "Tout").forEach { (d, label) ->
-                Pill(label, { m.setPeriod(d) }, selected = m.days == d, small = true)
-            }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill("Période : ${periodLabel(m.days)} ▾", { choosingPeriod = true }, small = true)
             Pill("● Live" + if (m.liveCount > 0) " (${m.liveCount})" else "", { m.toggleLiveOnly() }, selected = m.liveOnly, small = true)
-            Pill("Actualiser", { m.loadVideos(true) }, small = true)
-            Text("${m.videos.size} vidéo(s)", color = Muted, fontSize = 13.sp)
+            Pill("⟳", { m.loadVideos(true) }, small = true)
         }
-        Spacer(Modifier.height(12.dp))
+        if (choosingPeriod) {
+            AlertDialog(
+                onDismissRequest = { choosingPeriod = false },
+                title = { Text("Période") },
+                text = {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        periods.forEach { (d, label) ->
+                            Pill(label, { m.setPeriod(d); choosingPeriod = false }, selected = m.days == d)
+                        }
+                    }
+                },
+                confirmButton = { TextButton({ choosingPeriod = false }) { Text("Fermer") } },
+            )
+        }
+        Spacer(Modifier.height(8.dp))
         val cat = m.currentCat
         if (cat != null && m.channelsOf(cat).isEmpty()) {
             Text("Aucune chaîne dans cette catégorie pour l'instant.", color = Muted)
@@ -344,9 +354,9 @@ fun VideosScreen(m: AppModel) {
             Text(if (m.liveOnly) "Aucun live en cours ou programmé dans cette catégorie." else "Aucune vidéo sur cette période.", color = Muted)
         }
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(240.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            columns = GridCells.Adaptive(170.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             items(m.videos, key = { it.id }) { v -> VideoCard(v) { openVideo(ctx, v.id) } }
@@ -360,32 +370,40 @@ fun VideoCard(v: Video, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         color = if (focused) Panel2 else Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(3.dp, if (focused) Accent else Color.Transparent),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(2.dp, if (focused) Accent else Color.Transparent),
         modifier = Modifier.onFocusChanged { focused = it.isFocused },
     ) {
-        Column(Modifier.padding(6.dp)) {
+        Column(Modifier.padding(4.dp)) {
             Box {
                 AsyncImage(
                     model = v.thumb, contentDescription = null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Panel2),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Panel2),
                 )
                 if (v.live != null) Text(
                     if (v.live == "live") "EN DIRECT" else "PROGRAMMÉ",
-                    color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
-                        .background(if (v.live == "live") Accent else Color(0xCC000000), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(5.dp)
+                        .background(if (v.live == "live") Accent else Color(0xCC000000), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
                 )
             }
             Text(
-                v.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                v.title, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 16.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 5.dp, bottom = 2.dp),
             )
-            Text("${v.channel} · ${videoMeta(v)}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${v.channel} · ${videoMeta(v)}", color = Muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
+
+private val periods = listOf(
+    1 to "24 h", 3 to "3 jours", 7 to "7 jours", 14 to "14 jours", 30 to "30 jours",
+    90 to "3 mois", 180 to "6 mois", 365 to "1 an", 0 to "Tout",
+)
+
+fun periodLabel(days: Int) = periods.firstOrNull { it.first == days }?.second ?: "$days jours"
 
 fun videoMeta(v: Video): String = when (v.live) {
     "live" -> "en direct depuis " + relative(v.date).removePrefix("il y a ")
