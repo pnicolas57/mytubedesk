@@ -25,6 +25,11 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var screen by mutableStateOf(Screen.Videos)
     /** Vidéo en cours dans le lecteur intégré (TV), sinon null. */
     var playing by mutableStateOf<String?>(null)
+    /** Qualité du lecteur intégré : 720p par défaut sur TV (le 1080p saccade sur Fire Stick), auto sur téléphone. */
+    var videoQuality by mutableStateOf(store.videoQuality.takeIf { it >= 0 } ?: if (isTv(app)) 720 else 0)
+        private set
+
+    fun setQuality(q: Int) { videoQuality = q; store.videoQuality = q }
     var hasClient by mutableStateOf(store.clientId.isNotBlank() && store.clientSecret.isNotBlank())
     var loggedIn by mutableStateOf(store.refreshToken != null)
     var deviceCode by mutableStateOf<DeviceCode?>(null)
