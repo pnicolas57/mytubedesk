@@ -41,6 +41,14 @@ private val tvUserAgents = listOf(
 
 @SuppressLint("ViewConstructor")
 private class TvWebView(ctx: Context, private val onExit: () -> Unit) : WebView(ctx) {
+    // YouTube TV occupe exactement l'écran : on bloque tout défilement de la page,
+    // sinon la WebView remonte pour montrer le champ qui a le focus et décale l'image.
+    override fun scrollTo(x: Int, y: Int) = super.scrollTo(0, 0)
+    override fun overScrollBy(
+        deltaX: Int, deltaY: Int, scrollX: Int, scrollY: Int, scrollRangeX: Int, scrollRangeY: Int,
+        maxOverScrollX: Int, maxOverScrollY: Int, isTouchEvent: Boolean,
+    ) = false
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val js = when (event.keyCode) {
             KeyEvent.KEYCODE_MENU -> {
@@ -86,13 +94,18 @@ fun YouTubeTvScreen(onExit: () -> Unit) {
             isFocusable = true
             isFocusableInTouchMode = true
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
                 mediaPlaybackRequiresUserGesture = false
-                loadWithOverviewMode = true
-                useWideViewPort = true
+                // Fenêtre de la page = taille réelle de l'écran (sinon 980 px de large et image décalée).
+                loadWithOverviewMode = false
+                useWideViewPort = false
+                setSupportZoom(false)
                 userAgentString = tvUserAgents[0]
             }
             CookieManager.getInstance().setAcceptCookie(true)
@@ -103,6 +116,13 @@ fun YouTubeTvScreen(onExit: () -> Unit) {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = false
 
                 override fun onPageFinished(view: WebView, url: String) {
+                    view.evaluateJavascript(
+                        "(function(){var s=document.createElement('style');" +
+                            "s.textContent='html,body{overflow:hidden!important;width:100%;height:100%;margin:0}';" +
+                            "document.head.appendChild(s);window.scrollTo(0,0);" +
+                            "window.addEventListener('scroll',function(){window.scrollTo(0,0);});})();",
+                        null,
+                    )
                     // Renvoyé vers le site classique : cette identité n'est pas reconnue comme un téléviseur.
                     val onTv = url.contains("youtube.com/tv") || !url.contains("youtube.com")
                     if (!onTv && attempt < tvUserAgents.size - 1) {
