@@ -41,6 +41,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var error by mutableStateOf<String?>(null)
 
     var syncStatus by mutableStateOf<String?>(null)
+    var syncEnabled by mutableStateOf(store.syncGranted)
 
     // Mise à jour de l'appli
     var update by mutableStateOf<UpdateInfo?>(null)
@@ -69,32 +70,40 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         error = null
     }
 
-    fun startLogin() {
+    /** Connexion YouTube (code n°1). La synchro demande ensuite son propre code (n°2) : Google refuse les deux ensemble. */
+    fun startLogin() = deviceFlow(Grant.YouTube) {
+        loggedIn = true
+        if (subs.isEmpty()) loadSubscriptions()
+        else if (categories.isNotEmpty()) loadVideos(false)
+        if (!store.syncGranted) startSyncLogin() else pull()
+    }
+
+    /** Autorise l'accès au fichier de synchro mytubedesk.json sur Google Drive. */
+    fun startSyncLogin() {
+        if (!loggedIn) return
+        deviceFlow(Grant.Drive) { syncEnabled = true; syncStatus = "Synchronisation…"; pull() }
+    }
+
+    private fun deviceFlow(grant: Grant, onSuccess: suspend () -> Unit) {
         loginJob?.cancel()
         error = null
         loginJob = viewModelScope.launch {
             try {
-                var dc = api.startDeviceFlow()
+                var dc = api.startDeviceFlow(grant)
                 deviceCode = dc
                 var interval = dc.interval
                 while (true) {
                     delay(interval * 1000L)
                     if (System.currentTimeMillis() > dc.expiresAt) {
-                        dc = api.startDeviceFlow(); deviceCode = dc; interval = dc.interval; continue
+                        dc = api.startDeviceFlow(grant); deviceCode = dc; interval = dc.interval; continue
                     }
                     when (val r = api.poll(dc)) {
                         PollResult.Pending -> {}
                         PollResult.SlowDown -> interval += 5
-                        PollResult.Expired -> { dc = api.startDeviceFlow(); deviceCode = dc; interval = dc.interval }
+                        PollResult.Expired -> { dc = api.startDeviceFlow(grant); deviceCode = dc; interval = dc.interval }
                         PollResult.Denied -> { error = "Connexion refusée sur la page Google."; break }
                         is PollResult.Failed -> { error = r.message; break }
-                        PollResult.Success -> {
-                            loggedIn = true
-                            pull()
-                            if (subs.isEmpty()) loadSubscriptions()
-                            else if (categories.isNotEmpty()) loadVideos(false)
-                            break
-                        }
+                        PollResult.Success -> { deviceCode = null; onSuccess(); break }
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -102,7 +111,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 error = describe(e)
             } finally {
-                deviceCode = null
+                if (deviceCode?.grant == grant) deviceCode = null
             }
         }
     }
@@ -111,7 +120,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun logout() {
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { api.logout() }
-        loggedIn = false
+        loggedIn = false; syncEnabled = false
     }
 
     // ---------- Abonnements ----------
@@ -172,8 +181,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         })
         .put("assign", org.json.JSONObject().apply { assign.forEach { (k, v) -> put(k, org.json.JSONArray(v.toList())) } })
 
-    private val noSyncMessage = "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'accès " +
-        "au fichier de synchro sur ton Google Drive. Tes catégories restent enregistrées sur cet appareil."
+    private val noSyncMessage = "Synchro en pause : appuie sur « Activer la synchro » pour autoriser l'accès " +
+        "au fichier mytubedesk.json de ton Google Drive. Tes catégories restent enregistrées sur cet appareil."
 
     private fun schedulePush() {
         if (!loggedIn || !store.syncGranted) return
@@ -211,7 +220,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 syncStatus = "Catégories à jour."
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
-            if (e is NeedLoginException) loggedIn = false
+            if (e is NeedLoginException) { loggedIn = false; syncEnabled = store.syncGranted }
             syncStatus = syncError(e)
         }
     }
@@ -232,6 +241,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun syncNow() { if (loggedIn) viewModelScope.launch { syncStatus = "Synchronisation…"; pull() } }
 
     private fun syncError(e: Exception): String = when {
+        e is NeedSyncException -> { syncEnabled = store.syncGranted; noSyncMessage }
         e is ApiException && (e.reason == "insufficientPermissions" || e.reason == "ACCESS_TOKEN_SCOPE_INSUFFICIENT" ||
             e.message?.contains("insufficient", true) == true) ->
             "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'accès au fichier de synchro sur ton Google Drive."
@@ -360,7 +370,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- Erreurs ----------
     private fun handle(e: Exception) {
-        if (e is NeedLoginException) { loggedIn = false; error = "Ta connexion a expiré, reconnecte-toi."; return }
+        if (e is NeedLoginException) { loggedIn = false; syncEnabled = store.syncGranted; error = "Ta connexion a expiré, reconnecte-toi."; return }
         error = describe(e)
     }
 

@@ -91,10 +91,12 @@ const state = {
   updatedAt: LS.get("updatedAt", 0),          // dernière modif des catégories (synchro)
   syncStatus: "",
   filter: "", onlyUnclassified: false,
-  token: null, tokenExp: 0, loading: false, error: ""
+  token: null, tokenExp: 0, dtoken: null, dtokenExp: 0, loading: false, error: ""
 };
 const tok = JSON.parse(sessionStorage.getItem("yc.token") || "null");
 if (tok && tok.exp > Date.now()) { state.token = tok.token; state.tokenExp = tok.exp; }
+const dtok = JSON.parse(sessionStorage.getItem("yc.dtoken") || "null");
+if (dtok && dtok.exp > Date.now()) { state.dtoken = dtok.token; state.dtokenExp = dtok.exp; }
 
 const VIDEO_TTL = 30 * 60 * 1000;   // vidéos en cache 30 min
 // Périodes proposées (en jours ; 0 = sans limite) et nombre de vidéos lues par chaîne.
@@ -108,12 +110,15 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"
 const uid = () => Math.random().toString(36).slice(2, 10);
 
 // ---------- Connexion Google (OAuth, jeton côté navigateur) ----------
-let tokenClient = null, pendingAfterLogin = null;
+// Google refuse de demander YouTube et Drive dans la même autorisation : deux jetons séparés,
+// sans include_granted_scopes (sinon Google ajoute d'office les accès déjà accordés et refuse le mélange).
+let tokenClient = null, driveClient = null, pendingAfterLogin = null;
 function initTokenClient() {
   if (tokenClient || !state.clientId || !window.google?.accounts?.oauth2) return !!tokenClient;
   tokenClient = google.accounts.oauth2.initTokenClient({
     client_id: state.clientId,
-    scope: "https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/drive.file",
+    scope: "https://www.googleapis.com/auth/youtube.readonly",
+    include_granted_scopes: false,
     callback: (resp) => {
       if (resp.error) { setError("Connexion refusée : " + resp.error); return; }
       state.token = resp.access_token;
@@ -132,11 +137,32 @@ function login(next) {
   pendingAfterLogin = next || null;
   tokenClient.requestAccessToken({ prompt: state.token ? "" : "consent" });
 }
+// Accès au fichier de synchro (drive.file), demandé à part par le bouton « Activer la synchro ».
+function connectDrive() {
+  if (!state.clientId || !window.google?.accounts?.oauth2) { setError("Le script de connexion Google n'est pas encore chargé, réessaie dans une seconde."); return; }
+  if (!driveClient) driveClient = google.accounts.oauth2.initTokenClient({
+    client_id: state.clientId,
+    scope: "https://www.googleapis.com/auth/drive.file",
+    include_granted_scopes: false,
+    callback: (resp) => {
+      if (resp.error) { state.syncStatus = "Synchro refusée : " + resp.error; render(); return; }
+      state.dtoken = resp.access_token;
+      state.dtokenExp = Date.now() + (resp.expires_in - 60) * 1000;
+      sessionStorage.setItem("yc.dtoken", JSON.stringify({ token: state.dtoken, exp: state.dtokenExp }));
+      state.syncStatus = "Synchronisation…"; render(); pull();
+    }
+  });
+  driveClient.requestAccessToken({ prompt: "" });
+}
 function logout() {
   if (state.token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.token, () => {});
-  state.token = null; sessionStorage.removeItem("yc.token"); render();
+  if (state.dtoken && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.dtoken, () => {});
+  state.token = null; state.dtoken = null;
+  sessionStorage.removeItem("yc.token"); sessionStorage.removeItem("yc.dtoken"); render();
 }
 const loggedIn = () => state.token && state.tokenExp > Date.now();
+const driveOk = () => state.dtoken && state.dtokenExp > Date.now();
+const NO_DRIVE = "Synchro en pause : clique sur « Activer la synchro » (Réglages) pour autoriser l'accès au fichier mytubedesk.json de ton Google Drive.";
 
 // ---------- API YouTube Data v3 ----------
 async function api(path, params) {
@@ -258,9 +284,9 @@ function saveCats() {
 // Même fichier que l'appli Android : classe ici, retrouve tes catégories sur la TV.
 const SYNC_NAME = "mytubedesk.json";
 async function gfetch(url, opts = {}) {
-  if (!loggedIn()) throw new Error("NEED_LOGIN");
-  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + state.token } });
-  if (r.status === 401) { state.token = null; sessionStorage.removeItem("yc.token"); throw new Error("NEED_LOGIN"); }
+  if (!driveOk()) throw new Error("NEED_DRIVE");
+  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + state.dtoken } });
+  if (r.status === 401) { state.dtoken = null; sessionStorage.removeItem("yc.dtoken"); throw new Error("NEED_DRIVE"); }
   const text = await r.text();
   if (!r.ok) {
     let j = {}; try { j = JSON.parse(text); } catch {}
@@ -291,12 +317,12 @@ async function pushSync() {
 }
 let pushTimer = null;
 function schedulePush() {
-  if (!loggedIn()) return;
+  if (!driveOk()) { state.syncStatus = NO_DRIVE; return; }
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => pushSync().then(render, e => { state.syncStatus = syncError(e); render(); }), 1500);
 }
 async function pull() {
-  if (!loggedIn()) return;
+  if (!driveOk()) { state.syncStatus = NO_DRIVE; render(); return; }
   try {
     const id = await syncFileId();
     const remote = id ? await gfetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`) : null;
@@ -315,7 +341,7 @@ async function pull() {
   render();
 }
 function syncError(e) {
-  if (e.message === "NEED_LOGIN") return "Synchro : reconnecte-toi.";
+  if (e.message === "NEED_LOGIN" || e.message === "NEED_DRIVE") return NO_DRIVE;
   if (e.status === 403 && /insufficient|scope/i.test(e.message + e.reason)) return "Synchro inactive : déconnecte-toi puis reconnecte-toi pour autoriser l'accès au fichier de synchro sur ton Google Drive.";
   if (e.reason === "accessNotConfigured" || /Drive API/i.test(e.message)) return "Synchro inactive : active « Google Drive API » dans ton projet Google Cloud.";
   return "Synchro impossible : " + e.message;
@@ -507,7 +533,7 @@ function renderSettings() {
       <div class="row"><strong>Synchronisation</strong></div>
       <p class="muted">Tes catégories sont enregistrées dans un fichier mytubedesk.json sur ton Google Drive, partagé avec l'appli Android / Fire TV.</p>
       <p>${esc(state.syncStatus || "")}</p>
-      <div class="row"><button id="syncNow">Synchroniser maintenant</button></div>
+      <div class="row"><button id="syncNow" class="${driveOk() ? "" : "primary"}">${driveOk() ? "Synchroniser maintenant" : "Activer la synchro"}</button></div>
     </div>
     <div class="box">
       <div class="row"><strong>Cache</strong></div>
@@ -518,11 +544,11 @@ function renderSettings() {
     const v = $("#cid").value.trim();
     if (v && !/\.apps\.googleusercontent\.com$/.test(v)) return setError("Cet ID ne ressemble pas à un ID client OAuth (…apps.googleusercontent.com).");
     if (v) LS.set("clientId", v); else LS.del("clientId");
-    state.clientId = v || BUILT_IN_CLIENT_ID; tokenClient = null; state.error = "";
+    state.clientId = v || BUILT_IN_CLIENT_ID; tokenClient = null; driveClient = null; state.error = "";
     state.view = "classify"; render();
   };
   $("#exp").onclick = exportJson;
-  $("#syncNow").onclick = () => { if (!loggedIn()) return login(pull); state.syncStatus = "Synchronisation…"; render(); pull(); };
+  $("#syncNow").onclick = () => { if (!driveOk()) return connectDrive(); state.syncStatus = "Synchronisation…"; render(); pull(); };
   $("#imp").onchange = (e) => e.target.files[0] && importJson(e.target.files[0]);
   $("#clearCache").onclick = () => { state.videoCache = {}; LS.del("videoCache"); render(); };
 }

@@ -52,7 +52,7 @@ Pour classer sur PC, ouvre simplement **https://pnicolas57.github.io/mytubedesk/
 2. Dans le même projet Google Cloud, **Clients** > **Créer un client** > type **Application Web** > Origines JavaScript autorisées : `https://pnicolas57.github.io` > **Créer**, copie l'ID client (pas besoin du code secret).
 3. Ajoute cet ID client en secret GitHub `GOOGLE_WEB_CLIENT_ID` (Settings > Secrets and variables > Actions), relance le workflow « Appli web », puis sur la page **Se connecter à YouTube** (sinon, colle-le dans **Réglages**), puis classe dans **Classer mes abonnements**. Chaque changement est envoyé automatiquement.
 
-Si tu étais déjà connecté avant la synchro, déconnecte-toi puis reconnecte-toi (Réglages) pour autoriser ce nouvel accès.
+Google refuse d'accorder YouTube et Drive dans la même autorisation : la synchro se valide donc à part. Sur la page web, **Réglages** > **Activer la synchro**. Sur la TV, après le code de connexion YouTube, un second code s'affiche pour la synchro (sinon **Réglages** > **Activer la synchro**).
 
 ## 5. Utilisation
 

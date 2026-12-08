@@ -11,6 +11,10 @@ import java.util.Locale
 import java.util.TimeZone
 
 class NeedLoginException : Exception("Connexion requise")
+class NeedSyncException : Exception("Synchro non autorisée")
+
+/** Google refuse YouTube et Drive dans la même autorisation : deux connexions séparées, deux jetons. */
+enum class Grant { YouTube, Drive }
 class ApiException(val status: Int, val reason: String?, message: String) : Exception(message)
 
 data class DeviceCode(
@@ -19,6 +23,7 @@ data class DeviceCode(
     val verificationUrl: String,
     val expiresAt: Long,
     val interval: Int,
+    val grant: Grant,
 )
 
 sealed class PollResult {
@@ -39,28 +44,19 @@ class YouTubeApi(private val store: Store) {
     private val youtubeScope = "https://www.googleapis.com/auth/youtube.readonly"
     private val driveScope = "https://www.googleapis.com/auth/drive.file"
 
-    /**
-     * Demande un code de connexion. Si Google refuse l'accès Drive (synchro) pour ce client,
-     * on se connecte quand même avec YouTube seul : la synchro est alors désactivée.
-     */
-    suspend fun startDeviceFlow(): DeviceCode = withContext(Dispatchers.IO) {
-        var (code, j) = post(
+    /** Demande un code de connexion pour YouTube, ou pour le fichier de synchro sur Drive. */
+    suspend fun startDeviceFlow(grant: Grant): DeviceCode = withContext(Dispatchers.IO) {
+        val (code, j) = post(
             "https://oauth2.googleapis.com/device/code",
-            mapOf("client_id" to store.clientId, "scope" to "$youtubeScope $driveScope"),
+            mapOf("client_id" to store.clientId, "scope" to if (grant == Grant.Drive) driveScope else youtubeScope),
         )
-        if (code != 200 && j.optString("error") == "invalid_scope") {
-            val retry = post(
-                "https://oauth2.googleapis.com/device/code",
-                mapOf("client_id" to store.clientId, "scope" to youtubeScope),
-            )
-            code = retry.first; j = retry.second
-        }
         if (code != 200) throw ApiException(code, j.optString("error"), oauthMessage(j))
         DeviceCode(
             j.getString("device_code"), j.getString("user_code"),
             j.optString("verification_url", "https://www.google.com/device"),
             System.currentTimeMillis() + j.optLong("expires_in", 1800) * 1000,
             j.optInt("interval", 5),
+            grant,
         )
     }
 
@@ -75,7 +71,7 @@ class YouTubeApi(private val store: Store) {
             ),
         )
         if (code == 200) {
-            saveTokens(j); PollResult.Success
+            saveTokens(j, dc.grant == Grant.Drive); PollResult.Success
         } else when (j.optString("error")) {
             "authorization_pending" -> PollResult.Pending
             "slow_down" -> PollResult.SlowDown
@@ -85,17 +81,25 @@ class YouTubeApi(private val store: Store) {
         }
     }
 
-    private fun saveTokens(j: JSONObject) {
-        store.accessToken = j.getString("access_token")
-        store.accessExpiry = System.currentTimeMillis() + (j.optLong("expires_in", 3600) - 60) * 1000
-        j.optString("refresh_token").takeIf { it.isNotBlank() }?.let { store.refreshToken = it }
-        j.optString("scope").takeIf { it.isNotBlank() }?.let { store.syncGranted = it.contains("drive.file") }
+    private fun saveTokens(j: JSONObject, drive: Boolean) {
+        val access = j.getString("access_token")
+        val expiry = System.currentTimeMillis() + (j.optLong("expires_in", 3600) - 60) * 1000
+        val refresh = j.optString("refresh_token").takeIf { it.isNotBlank() }
+        if (drive) {
+            store.driveAccessToken = access; store.driveAccessExpiry = expiry
+            refresh?.let { store.driveRefreshToken = it }
+        } else {
+            store.accessToken = access; store.accessExpiry = expiry
+            refresh?.let { store.refreshToken = it }
+        }
     }
 
-    private fun token(forceRefresh: Boolean = false): String {
-        val current = store.accessToken
-        if (!forceRefresh && current != null && store.accessExpiry > System.currentTimeMillis()) return current
-        val refresh = store.refreshToken ?: throw NeedLoginException()
+    private fun token(drive: Boolean, forceRefresh: Boolean = false): String {
+        val current = if (drive) store.driveAccessToken else store.accessToken
+        val expiry = if (drive) store.driveAccessExpiry else store.accessExpiry
+        if (!forceRefresh && current != null && expiry > System.currentTimeMillis()) return current
+        val refresh = (if (drive) store.driveRefreshToken else store.refreshToken)
+            ?: throw if (drive) NeedSyncException() else NeedLoginException()
         val (code, j) = post(
             "https://oauth2.googleapis.com/token",
             mapOf(
@@ -107,18 +111,19 @@ class YouTubeApi(private val store: Store) {
         )
         if (code != 200) {
             if (j.optString("error") == "invalid_grant") {
+                if (drive) { store.clearDrive(); throw NeedSyncException() }
                 store.clearSession(); throw NeedLoginException()
             }
             throw ApiException(code, j.optString("error"), oauthMessage(j))
         }
-        saveTokens(j)
-        return store.accessToken!!
+        saveTokens(j, drive)
+        return (if (drive) store.driveAccessToken else store.accessToken)!!
     }
 
     fun logout() {
-        val t = store.refreshToken ?: store.accessToken
+        val tokens = listOf(store.refreshToken ?: store.accessToken, store.driveRefreshToken ?: store.driveAccessToken)
         store.clearSession()
-        if (t != null) runCatching { post("https://oauth2.googleapis.com/revoke", mapOf("token" to t)) }
+        tokens.filterNotNull().forEach { t -> runCatching { post("https://oauth2.googleapis.com/revoke", mapOf("token" to t)) } }
     }
 
     private fun api(path: String, params: Map<String, String>): JSONObject =
@@ -126,8 +131,9 @@ class YouTubeApi(private val store: Store) {
 
     /** Requête authentifiée ; renvoie le corps brut. Réessaie une fois avec un jeton rafraîchi si 401. */
     private fun request(method: String, url: String, body: ByteArray? = null, contentType: String? = null, override: String? = null): String {
-        var r = send(method, url, token(), body, contentType, override)
-        if (r.first == 401) r = send(method, url, token(forceRefresh = true), body, contentType, override)
+        val drive = url.startsWith("https://www.googleapis.com/drive/") || url.startsWith("https://www.googleapis.com/upload/drive/")
+        var r = send(method, url, token(drive), body, contentType, override)
+        if (r.first == 401) r = send(method, url, token(drive, forceRefresh = true), body, contentType, override)
         if (r.first !in 200..299) {
             val err = runCatching { JSONObject(r.second).optJSONObject("error") }.getOrNull()
             val reason = err?.optJSONArray("errors")?.optJSONObject(0)?.optString("reason")

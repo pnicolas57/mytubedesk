@@ -217,6 +217,7 @@ fun App(m: AppModel) {
             m.error?.let { Banner(it, true) }
             m.loading?.let { Banner(it, false) }
             when {
+                m.deviceCode?.grant == Grant.Drive -> LoginScreen(m)
                 !m.hasClient || m.screen == Screen.Settings -> SettingsScreen(m)
                 !m.loggedIn -> LoginScreen(m)
                 m.screen == Screen.Classify -> ClassifyScreen(m)
@@ -261,6 +262,15 @@ fun LoginScreen(m: AppModel) {
                 Spacer(Modifier.height(20.dp))
                 Pill("Se connecter", { m.startLogin() }, selected = true, selectedColor = Accent)
             } else {
+                if (dc.grant == Grant.Drive) {
+                    Text("Étape 2 : synchro des catégories", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Google demande un second code pour l'accès au fichier mytubedesk.json de ton Drive " +
+                            "(il refuse YouTube et Drive dans la même autorisation).",
+                        color = Muted,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
                 Text("Sur ton téléphone ou ton ordinateur, ouvre", color = Muted)
                 Text(dc.verificationUrl, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
@@ -270,7 +280,11 @@ fun LoginScreen(m: AppModel) {
                 val qr = remember(dc.verificationUrl) { qrBitmap(dc.verificationUrl) }
                 Image(qr.asImageBitmap(), "QR code", Modifier.size(180.dp).clip(RoundedCornerShape(8.dp)))
                 Spacer(Modifier.height(12.dp))
-                Text("Choisis ton compte YouTube puis autorise l'accès. Cet écran se met à jour tout seul.", color = Muted)
+                Text(
+                    if (dc.grant == Grant.Drive) "Choisis le même compte Google puis autorise l'accès. Cet écran se met à jour tout seul."
+                    else "Choisis ton compte YouTube puis autorise l'accès. Cet écran se met à jour tout seul.",
+                    color = Muted,
+                )
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill("Copier le code", {
@@ -279,7 +293,7 @@ fun LoginScreen(m: AppModel) {
                         Toast.makeText(ctx, "Code copié", Toast.LENGTH_SHORT).show()
                     })
                     Pill("Ouvrir la page", { openUrl(ctx, dc.verificationUrl) })
-                    Pill("Annuler", { m.cancelLogin() })
+                    Pill(if (dc.grant == Grant.Drive) "Plus tard" else "Annuler", { m.cancelLogin() })
                 }
             }
         }
@@ -539,7 +553,8 @@ fun SettingsScreen(m: AppModel) {
                 m.syncStatus?.let { Text(it, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (m.loggedIn) Pill("Synchroniser maintenant", { m.syncNow() })
+                    if (m.loggedIn && m.syncEnabled) Pill("Synchroniser maintenant", { m.syncNow() })
+                    if (m.loggedIn && !m.syncEnabled) Pill("Activer la synchro", { m.startSyncLogin() }, selected = true, selectedColor = Accent)
                     if (m.loggedIn) Pill("Se déconnecter", { m.logout() })
                     Pill("Vider le cache des vidéos", { m.clearCache() })
                 }

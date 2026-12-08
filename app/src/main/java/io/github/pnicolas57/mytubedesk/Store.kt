@@ -49,10 +49,19 @@ class Store(context: Context) {
         get() = p.getLong("accessExpiry", 0)
         set(v) = p.edit().putLong("accessExpiry", v).apply()
 
-    /** Faux si Google n'a pas accordé l'accès Drive à la connexion : la synchro est alors désactivée. */
-    var syncGranted: Boolean
-        get() = p.getBoolean("syncGranted", true)
-        set(v) = p.edit().putBoolean("syncGranted", v).apply()
+    // Jetons de la seconde connexion (fichier de synchro sur Drive), séparée de YouTube.
+    var driveRefreshToken: String?
+        get() = p.getString("driveRefreshToken", null)
+        set(v) = p.edit().putString("driveRefreshToken", v).apply()
+    var driveAccessToken: String?
+        get() = p.getString("driveAccessToken", null)
+        set(v) = p.edit().putString("driveAccessToken", v).apply()
+    var driveAccessExpiry: Long
+        get() = p.getLong("driveAccessExpiry", 0)
+        set(v) = p.edit().putLong("driveAccessExpiry", v).apply()
+
+    /** Vrai si la synchro est autorisée (seconde connexion faite). */
+    val syncGranted: Boolean get() = driveRefreshToken != null
 
     /** Date de la dernière modification des catégories (pour la synchro). */
     var updatedAt: Long
@@ -127,7 +136,9 @@ class Store(context: Context) {
 
     fun clearVideoCache() = p.edit().remove("videoCache").apply()
 
-    fun clearSession() = p.edit().remove("refreshToken").remove("accessToken").remove("accessExpiry").apply()
+    fun clearDrive() = p.edit().remove("driveRefreshToken").remove("driveAccessToken").remove("driveAccessExpiry").apply()
+    fun clearSession() = p.edit().remove("refreshToken").remove("accessToken").remove("accessExpiry")
+        .remove("driveRefreshToken").remove("driveAccessToken").remove("driveAccessExpiry").apply()
 
     private fun put(key: String, json: String) = p.edit().putString(key, json).apply()
     private fun arr(key: String) = runCatching { JSONArray(p.getString(key, "[]")) }.getOrElse { JSONArray() }
