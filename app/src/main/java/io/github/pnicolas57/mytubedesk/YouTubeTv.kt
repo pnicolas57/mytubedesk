@@ -86,9 +86,10 @@ private class TvWebView(ctx: Context, private val onExit: () -> Unit) : WebView(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun YouTubeTvScreen(onExit: () -> Unit) {
+fun YouTubeTvScreen(videoId: String?, onExit: () -> Unit) {
     val ctx = LocalContext.current
-    val web = remember {
+    val startUrl = if (videoId != null) "$TV_URL#/watch?v=$videoId" else TV_URL
+    val web = remember(videoId) {
         TvWebView(ctx, onExit).apply {
             setBackgroundColor(Color.BLACK)
             isFocusable = true
@@ -131,15 +132,17 @@ fun YouTubeTvScreen(onExit: () -> Unit) {
                     if (!onTv && attempt < tvUserAgents.size - 1) {
                         attempt++
                         view.settings.userAgentString = tvUserAgents[attempt]
-                        view.loadUrl(TV_URL)
+                        view.loadUrl(startUrl)
                     }
                 }
             }
-            loadUrl(TV_URL)
+            loadUrl(startUrl)
         }
     }
-    DisposableEffect(Unit) {
-        Toast.makeText(ctx, "Pour revenir à MyTubeDesk : touche Menu (☰) ou appui long sur Retour", Toast.LENGTH_LONG).show()
+    DisposableEffect(web) {
+        val hint = if (videoId != null) "Retour : revenir à la liste des vidéos"
+        else "Pour revenir à MyTubeDesk : touche Menu (☰) ou appui long sur Retour"
+        Toast.makeText(ctx, hint, Toast.LENGTH_LONG).show()
         web.requestFocus()
         web.onResume()
         onDispose {
