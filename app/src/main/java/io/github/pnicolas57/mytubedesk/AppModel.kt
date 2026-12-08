@@ -23,6 +23,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val api = YouTubeApi(store)
 
     var screen by mutableStateOf(Screen.Videos)
+    /** Vidéo en cours dans le lecteur intégré (TV), sinon null. */
+    var playing by mutableStateOf<String?>(null)
     var hasClient by mutableStateOf(store.clientId.isNotBlank() && store.clientSecret.isNotBlank())
     var loggedIn by mutableStateOf(store.refreshToken != null)
     var deviceCode by mutableStateOf<DeviceCode?>(null)
