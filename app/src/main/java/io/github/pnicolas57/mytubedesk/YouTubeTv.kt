@@ -136,7 +136,18 @@ fun YouTubeTvScreen(videoId: String?, onExit: () -> Unit) {
                     }
                 }
             }
-            loadUrl(startUrl)
+            // On attend que la vue ait sa taille réelle avant de charger YouTube :
+            // chargée trop tôt (taille 0), la page calcule une mise en page fausse et reste décalée.
+            var loaded = false
+            addOnLayoutChangeListener { v, l, t, r, b, ol, ot, or_, ob ->
+                if (r - l <= 0 || b - t <= 0) return@addOnLayoutChangeListener
+                if (!loaded) {
+                    loaded = true
+                    (v as WebView).loadUrl(startUrl)
+                } else if (r - l != or_ - ol || b - t != ob - ot) {
+                    (v as WebView).evaluateJavascript("window.dispatchEvent(new Event('resize'));", null)
+                }
+            }
         }
     }
     DisposableEffect(web) {
