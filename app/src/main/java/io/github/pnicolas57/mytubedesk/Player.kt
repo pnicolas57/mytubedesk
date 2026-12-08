@@ -38,7 +38,10 @@ import androidx.compose.ui.viewinterop.AndroidView
  *
  * Télécommande : OK = lecture/pause, ◀ ▶ = −10 s / +10 s, Retour = revenir à la liste.
  */
-private fun playerHtml(id: String) = """
+// Vidéo noire muette d'une demi-seconde (1,5 Ko), utilisée pour contourner un bug de Fire OS (voir warmup()).
+private const val WARMUP_MP4 = "data:video/mp4;base64,AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAM2bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAfQAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAmB0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAAfQAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAEAAAAAkAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAH0AAAAAAABAAAAAAHYbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAFABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABg21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAUNzdGJsAAAAt3N0c2QAAAAAAAAAAQAAAKdhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAJABIAAAASAAAAAAAAAABFUxhdmM2MC4zMS4xMDIgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALWF2Y0MBQsAK/+EAFmdCwAraEf58BEAAAAMAQAAABQPEiagBAARozjyAAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAALCAAACwgAAAAGHN0dHMAAAAAAAAAAQAAAAUAAAQAAAAAFHN0c3MAAAAAAAAAAQAAAAEAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAUAAAABAAAAKHN0c3oAAAAAAAAAAAAAAAUAAAKaAAAACgAAAAoAAAAKAAAACgAAABRzdGNvAAAAAAAAAAEAAANmAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2MC4xNi4xMDAAAAAIZnJlZQAAAsptZGF0AAACewYF//933EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NCByMzEwOCAzMWUxOWY5IC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyMyAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTAgcmVmPTEgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MToweDEgbWU9aGV4IHN1Ym1lPTIgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MCBtZV9yYW5nZT0xNiBjaHJvbWFfbWU9MSB0cmVsbGlzPTAgOHg4ZGN0PTAgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9MCB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIHN0aXRjaGFibGU9MSBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MCB3ZWlnaHRwPTAga2V5aW50PTI1MCBrZXlpbnRfbWluPTEwIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9MTAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAAF2WIhAS///8PRQABIF8nJyddddddddeAAAAABkGaIBLxsAAAAAZBmkAS8bAAAAAGQZpgEfGwAAAABkGagBDxsA=="
+
+private fun playerHtml(id: String, fireTv: Boolean) = """
 <!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}#p{position:fixed;inset:0;width:100vw;height:100vh;border:0}</style>
@@ -60,7 +63,26 @@ function onYouTubeIframeAPIReady() {
 function mtToggle() { if (!player) return; if (player.getPlayerState() === 1) player.pauseVideo(); else player.playVideo(); }
 function mtSeek(d) { if (!player) return; player.seekTo(Math.max(0, player.getCurrentTime() + d), true); }
 </script>
-<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+// Bug de la vue web de Fire OS : le PREMIER flux vidéo d'une page est placé dans une couche d'affichage
+// sous la page (on entend le son sans voir l'image) ; les suivants s'affichent normalement.
+// On lit donc d'abord une minuscule vidéo invisible, gardée dans la page, puis on charge le lecteur YouTube.
+function loadYouTube() {
+  var s = document.createElement('script');
+  s.src = 'https://www.youtube.com/iframe_api';
+  document.body.appendChild(s);
+}
+function warmup(next) {
+  var v = document.createElement('video'), done = false;
+  v.muted = true; v.setAttribute('playsinline', ''); v.src = '$WARMUP_MP4';
+  v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none';
+  document.body.appendChild(v);
+  function fin() { if (done) return; done = true; try { v.pause(); } catch (e) {} next(); }
+  v.onended = fin; v.onerror = fin; setTimeout(fin, 2000);
+  var p = v.play(); if (p && p.catch) p.catch(fin);
+}
+if ($fireTv) warmup(loadYouTube); else loadYouTube();
+</script>
 </body></html>
 """.trimIndent()
 
@@ -113,7 +135,7 @@ fun PlayerScreen(videoId: String, onExit: () -> Unit) {
                 @JavascriptInterface
                 fun ended() = main.post { onExit() }
             }, "MyTube")
-            loadDataWithBaseURL("https://pnicolas57.github.io/mytubedesk/", playerHtml(videoId), "text/html", "utf-8", null)
+            loadDataWithBaseURL("https://pnicolas57.github.io/mytubedesk/", playerHtml(videoId, isTv(ctx)), "text/html", "utf-8", null)
         }
     }
     BackHandler { onExit() }
