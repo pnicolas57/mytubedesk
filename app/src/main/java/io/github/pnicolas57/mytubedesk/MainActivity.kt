@@ -629,8 +629,9 @@ fun SettingsScreen(m: AppModel) {
 
 private val youtubeApps = listOf("com.amazon.firetv.youtube", "com.google.android.youtube.tv", "com.google.android.youtube")
 
-fun openVideo(ctx: Context, id: String) {
-    val uri = Uri.parse("https://www.youtube.com/watch?v=$id")
+/** Ouvre la vidéo dans l'appli YouTube, à [start] secondes si indiqué. */
+fun openVideo(ctx: Context, id: String, start: Int = 0) {
+    val uri = Uri.parse("https://www.youtube.com/watch?v=$id" + if (start > 0) "&t=${start}s" else "")
     val installed = youtubeApps.firstOrNull { isInstalled(ctx, it) }
     val intent = Intent(Intent.ACTION_VIEW, uri).apply { installed?.let { setPackage(it) } }
     try {

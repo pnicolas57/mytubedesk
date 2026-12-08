@@ -16,6 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -23,7 +24,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
@@ -243,5 +246,20 @@ fun PlayerScreen(videoId: String, quality: Int, onQuality: (Int) -> Unit, onExit
             },
     ) {
         AndroidView({ container }, Modifier.fillMaxSize())
+        // Téléphone : passer la vidéo à l'appli YouTube à l'instant en cours (lecture en arrière-plan avec Premium).
+        if (!isTv(ctx)) {
+            Pill(
+                "▶ YouTube",
+                {
+                    web.evaluateJavascript("player && player.getCurrentTime ? Math.floor(player.getCurrentTime()) : 0") { t ->
+                        web.evaluateJavascript("player && player.pauseVideo && player.pauseVideo()", null)
+                        onExit()
+                        openVideo(ctx, videoId, t?.toDoubleOrNull()?.toInt() ?: 0)
+                    }
+                },
+                Modifier.align(Alignment.TopEnd).padding(12.dp),
+                small = true,
+            )
+        }
     }
 }
