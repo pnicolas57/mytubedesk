@@ -16,7 +16,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
 
-enum class Screen { Videos, Classify, Settings }
+enum class Screen { Videos, Classify, Settings, YouTube }
 
 class AppModel(app: Application) : AndroidViewModel(app) {
     val store = Store(app)

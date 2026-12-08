@@ -211,6 +211,11 @@ fun TextInput(
 
 @Composable
 fun App(m: AppModel) {
+    if (m.screen == Screen.YouTube) {
+        // YouTube TV en plein écran ; la touche Menu (☰) ramène aux vidéos.
+        YouTubeTvScreen(onExit = { m.openVideos() })
+        return
+    }
     if (m.screen != Screen.Videos) BackHandler { m.openVideos() }
     Column(Modifier.fillMaxSize()) {
         TopBar(m)
@@ -241,6 +246,8 @@ fun TopBar(m: AppModel) {
         Pill("Vidéos", { m.openVideos() }, selected = m.screen == Screen.Videos, small = true)
         Pill("Classer", { m.screen = Screen.Classify }, selected = m.screen == Screen.Classify, small = true)
         Pill("Réglages", { m.screen = Screen.Settings }, selected = m.screen == Screen.Settings, small = true)
+        val tv = isTv(LocalContext.current)
+        if (tv) Pill("▶ YouTube", { m.screen = Screen.YouTube }, small = true)
         m.update?.let { u ->
             Pill("⬆ Mettre à jour (${u.versionName})", { m.screen = Screen.Settings; m.startUpdate() }, selected = true, selectedColor = Ok)
         }
