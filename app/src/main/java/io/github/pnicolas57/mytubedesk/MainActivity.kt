@@ -347,7 +347,6 @@ fun qrBitmap(text: String): Bitmap {
 @Composable
 fun VideosScreen(m: AppModel) {
     val ctx = LocalContext.current
-    val tv = remember { isTv(ctx) }
     if (m.categories.isEmpty()) {
         Text("Crée d'abord des catégories dans « Classer ».", color = Muted); return
     }
@@ -392,8 +391,7 @@ fun VideosScreen(m: AppModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Sur TV, la vidéo se lit dans MyTubeDesk (YouTube TV intégré) ; sur téléphone, dans l'appli YouTube.
-            items(m.videos, key = { it.id }) { v -> VideoCard(v) { if (tv) m.playInApp(v.id) else openVideo(ctx, v.id) } }
+            items(m.videos, key = { it.id }) { v -> VideoCard(v) { openVideo(ctx, v.id) } }
         }
     }
 }

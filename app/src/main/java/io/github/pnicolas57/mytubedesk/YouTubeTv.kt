@@ -107,6 +107,9 @@ fun YouTubeTvScreen(videoId: String?, onExit: () -> Unit) {
                 loadWithOverviewMode = false
                 useWideViewPort = false
                 setSupportZoom(false)
+                // Taille du texte fixe : sinon la taille de police de la Fire TV agrandit les textes,
+                // la mise en page de YouTube déborde et l'image se décale.
+                textZoom = 100
                 userAgentString = tvUserAgents[0]
             }
             CookieManager.getInstance().setAcceptCookie(true)
