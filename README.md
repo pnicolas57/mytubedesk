@@ -41,8 +41,6 @@ Sinon, tu peux aussi les saisir dans l'écran **Réglages** de l'appli.
 
 Une nouvelle version s'installe par-dessus l'ancienne, tes catégories sont conservées.
 
-**YouTube complet dans l'appli (TV)** : le bouton **▶ YouTube** en haut affiche l'interface YouTube pour TV (accueil, recommandations, recherche…) dans MyTubeDesk. Flèches, OK et Retour pilotent YouTube ; la touche **Menu (☰)** de la télécommande, ou un **appui long sur Retour**, revient à MyTubeDesk. La première fois, connecte-toi dans YouTube avec le code affiché (yt.be/activate). Ce n'est pas une intégration officielle de Google : elle peut cesser de marcher si YouTube change son interface.
-
 **Mises à jour suivantes, sans Downloader** : l'appli vérifie à son ouverture s'il existe une version plus récente. Si oui, un bouton vert **⬆ Mettre à jour** apparaît en haut (et dans **Réglages** > **Mise à jour**). La première fois, Fire OS demande d'autoriser MyTubeDesk à installer des applis : active-la puis appuie sur Retour, la mise à jour reprend toute seule. Si l'écran ne s'ouvre pas : **Paramètres** > **Ma Fire TV** > **Options pour les développeurs** > **Installer des applis inconnues** > active **MyTubeDesk**.
 
 ## 4. Classer depuis ton PC (synchronisation)

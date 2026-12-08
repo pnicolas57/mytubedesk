@@ -16,15 +16,13 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.UUID
 
-enum class Screen { Videos, Classify, Settings, YouTube }
+enum class Screen { Videos, Classify, Settings }
 
 class AppModel(app: Application) : AndroidViewModel(app) {
     val store = Store(app)
     private val api = YouTubeApi(store)
 
     var screen by mutableStateOf(Screen.Videos)
-    /** Vidéo ouverte dans YouTube TV depuis la liste (null : YouTube TV ouvert sur l'accueil). */
-    var tvVideo by mutableStateOf<String?>(null)
     var hasClient by mutableStateOf(store.clientId.isNotBlank() && store.clientSecret.isNotBlank())
     var loggedIn by mutableStateOf(store.refreshToken != null)
     var deviceCode by mutableStateOf<DeviceCode?>(null)
@@ -266,12 +264,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleLiveOnly() { liveOnly = !liveOnly; store.liveOnly = liveOnly; refreshVideoList() }
 
-    fun openVideos() { screen = Screen.Videos; tvVideo = null; refreshVideoList(); loadVideos(false) }
-
-    /** Sur TV : lit la vidéo dans YouTube TV intégré, sans quitter MyTubeDesk. */
-    fun playInApp(id: String) { tvVideo = id; screen = Screen.YouTube }
-
-    fun openYouTube() { tvVideo = null; screen = Screen.YouTube }
+    fun openVideos() { screen = Screen.Videos; refreshVideoList(); loadVideos(false) }
 
     private fun refreshVideoList() {
         val cat = currentCat ?: run { videos = emptyList(); return }
