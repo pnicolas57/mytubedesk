@@ -218,6 +218,31 @@ class YouTubeApi(private val store: Store) {
         }
     }
 
+    data class LiveInfo(val kind: String, val actualStart: Long, val scheduledStart: Long)
+
+    /** Statut live des vidéos (1 unité de quota par lot de 50) : "live", "upcoming" ou "none". */
+    suspend fun liveStatus(ids: List<String>): Map<String, LiveInfo> = withContext(Dispatchers.IO) {
+        val out = mutableMapOf<String, LiveInfo>()
+        ids.distinct().chunked(50).forEach { batch ->
+            val j = api(
+                "videos",
+                mapOf(
+                    "part" to "snippet,liveStreamingDetails", "id" to batch.joinToString(","),
+                    "fields" to "items(id,snippet/liveBroadcastContent,liveStreamingDetails(actualStartTime,scheduledStartTime))",
+                ),
+            )
+            j.optJSONArray("items")?.objects()?.forEach {
+                val d = it.optJSONObject("liveStreamingDetails")
+                out[it.getString("id")] = LiveInfo(
+                    it.optJSONObject("snippet")?.optString("liveBroadcastContent") ?: "none",
+                    d?.optString("actualStartTime")?.takeIf { x -> x.isNotBlank() }?.let { x -> parseDate(x) } ?: 0L,
+                    d?.optString("scheduledStartTime")?.takeIf { x -> x.isNotBlank() }?.let { x -> parseDate(x) } ?: 0L,
+                )
+            }
+        }
+        out
+    }
+
     private fun parseDate(iso: String): Long = runCatching {
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
             .parse(iso.take(19))!!.time

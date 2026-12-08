@@ -52,6 +52,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 
@@ -315,6 +318,7 @@ fun VideosScreen(m: AppModel) {
             listOf(1 to "24 h", 3 to "3 j", 7 to "7 j", 14 to "14 j", 30 to "30 j", 90 to "3 mois", 180 to "6 mois", 365 to "1 an", 0 to "Tout").forEach { (d, label) ->
                 Pill(label, { m.setPeriod(d) }, selected = m.days == d, small = true)
             }
+            Pill("● Live" + if (m.liveCount > 0) " (${m.liveCount})" else "", { m.toggleLiveOnly() }, selected = m.liveOnly, small = true)
             Pill("Actualiser", { m.loadVideos(true) }, small = true)
             Text("${m.videos.size} vidéo(s)", color = Muted, fontSize = 13.sp)
         }
@@ -323,7 +327,7 @@ fun VideosScreen(m: AppModel) {
         if (cat != null && m.channelsOf(cat).isEmpty()) {
             Text("Aucune chaîne dans cette catégorie pour l'instant.", color = Muted)
         } else if (m.videos.isEmpty() && m.loading == null) {
-            Text("Aucune vidéo sur cette période.", color = Muted)
+            Text(if (m.liveOnly) "Aucun live en cours ou programmé dans cette catégorie." else "Aucune vidéo sur cette période.", color = Muted)
         }
         LazyVerticalGrid(
             columns = GridCells.Adaptive(240.dp),
@@ -347,17 +351,32 @@ fun VideoCard(v: Video, onClick: () -> Unit) {
         modifier = Modifier.onFocusChanged { focused = it.isFocused },
     ) {
         Column(Modifier.padding(6.dp)) {
-            AsyncImage(
-                model = v.thumb, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Panel2),
-            )
+            Box {
+                AsyncImage(
+                    model = v.thumb, contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(Panel2),
+                )
+                if (v.live != null) Text(
+                    if (v.live == "live") "EN DIRECT" else "PROGRAMMÉ",
+                    color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                        .background(if (v.live == "live") Accent else Color(0xCC000000), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
             Text(
                 v.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
-            Text("${v.channel} · ${relative(v.date)}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${v.channel} · ${videoMeta(v)}", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+fun videoMeta(v: Video): String = when (v.live) {
+    "live" -> "en direct depuis " + relative(v.date).removePrefix("il y a ")
+    "upcoming" -> if (v.start > 0) "début " + SimpleDateFormat("EEE d MMM HH:mm", Locale.FRENCH).format(Date(v.start)) else "programmé"
+    else -> relative(v.date)
 }
 
 fun relative(t: Long): String {

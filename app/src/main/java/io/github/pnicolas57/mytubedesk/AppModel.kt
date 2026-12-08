@@ -32,6 +32,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var subs by mutableStateOf(store.loadSubs())
     var currentCat by mutableStateOf(store.currentCategory)
     var days by mutableStateOf(store.days)
+    var liveOnly by mutableStateOf(store.liveOnly)
+    var liveCount by mutableStateOf(0)
     private val videoCache = store.loadVideoCache().toMutableMap()
     var videos by mutableStateOf<List<Video>>(emptyList())
 
@@ -250,14 +252,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     /** Vidéos lues par chaîne : 1 unité de quota pour 15 comme pour 50, donc 50 au-delà de 30 jours. */
     val perChannel: Int get() = if (days == 0 || days > 30) 50 else 15
 
+    fun toggleLiveOnly() { liveOnly = !liveOnly; store.liveOnly = liveOnly; refreshVideoList() }
+
     fun openVideos() { screen = Screen.Videos; refreshVideoList(); loadVideos(false) }
 
     private fun refreshVideoList() {
         val cat = currentCat ?: run { videos = emptyList(); return }
         val since = if (days == 0) 0L else System.currentTimeMillis() - days * 86_400_000L
-        videos = channelsOf(cat).flatMap { videoCache[it]?.items ?: emptyList() }
-            .filter { it.date >= since }
-            .sortedByDescending { it.date }
+        val all = channelsOf(cat).flatMap { videoCache[it]?.items ?: emptyList() }
+        val lives = all.filter { it.live == "live" }.sortedByDescending { it.date }
+        val upcoming = all.filter { it.live == "upcoming" }.sortedBy { it.start }
+        liveCount = lives.size + upcoming.size
+        // Les lives passent toujours le filtre de période ; en mode Live : en direct d'abord, puis programmés.
+        videos = if (liveOnly) lives + upcoming
+        else lives + all.filter { it.live != "live" && (it.live == "upcoming" || it.date >= since) }.sortedByDescending { it.date }
     }
 
     fun loadVideos(force: Boolean) {
@@ -276,11 +284,30 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                         async { sem.withPermit { videoCache[ch] = CachedVideos(System.currentTimeMillis(), api.latestVideos(ch, n), n) } }
                     }.awaitAll()
                 }
+                checkLives(stale)
             } catch (e: Exception) { handle(e) }
             videoCache.keys.retainAll(assign.keys)
             store.saveVideoCache(videoCache)
             refreshVideoList()
             loading = null
+        }
+    }
+
+    /** Vérifie si les vidéos les plus récentes de ces chaînes sont en direct ou programmées. */
+    private suspend fun checkLives(chans: List<String>) {
+        val ids = chans.flatMap { videoCache[it]?.items?.take(LIVE_CHECK) ?: emptyList() }.map { it.id }
+        if (ids.isEmpty()) return
+        val info = api.liveStatus(ids)
+        chans.forEach { ch ->
+            val c = videoCache[ch] ?: return@forEach
+            videoCache[ch] = c.copy(items = c.items.map { v ->
+                val i = info[v.id] ?: return@map v
+                when (i.kind) {
+                    "live" -> v.copy(live = "live", date = if (i.actualStart > 0) i.actualStart else v.date, start = 0)
+                    "upcoming" -> v.copy(live = "upcoming", start = i.scheduledStart)
+                    else -> v.copy(live = null, start = 0)
+                }
+            })
         }
     }
 
@@ -345,5 +372,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         else -> e.message ?: e.toString()
     }
 
-    companion object { const val CACHE_MS = 30 * 60 * 1000L }
+    companion object {
+        const val CACHE_MS = 30 * 60 * 1000L
+        /** Vidéos vérifiées par chaîne : un live en cours ou programmé est en tête de liste. */
+        const val LIVE_CHECK = 5
+    }
 }
