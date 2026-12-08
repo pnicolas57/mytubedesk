@@ -607,7 +607,13 @@ private val youtubeApps = listOf("com.amazon.firetv.youtube", "com.google.androi
 fun openVideo(ctx: Context, id: String) {
     val uri = Uri.parse("https://www.youtube.com/watch?v=$id")
     val installed = youtubeApps.firstOrNull { isInstalled(ctx, it) }
-    val intent = Intent(Intent.ACTION_VIEW, uri).apply { installed?.let { setPackage(it) } }
+    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+        installed?.let { setPackage(it) }
+        // Si l'appli YouTube est déjà ouverte en arrière-plan, la vidéo s'empilerait sur son accueil
+        // et Retour mènerait à cet accueil. On repart d'une tâche YouTube vide : la vidéo seule,
+        // et quitter la vidéo ramène dans MyTubeDesk.
+        if (installed != null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+    }
     try {
         ctx.startActivity(intent)
     } catch (e: ActivityNotFoundException) {
