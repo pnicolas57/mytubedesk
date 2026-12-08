@@ -78,7 +78,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
-                Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Color.White) { App(model) }
+                // Fond transparent pendant la lecture intégrée, pour laisser voir l'image vidéo (voir Player.kt).
+                Surface(
+                    Modifier.fillMaxSize(),
+                    color = if (model.playing != null) Color.Transparent else Bg,
+                    contentColor = Color.White,
+                ) { App(model) }
             }
         }
     }
@@ -319,7 +324,6 @@ fun qrBitmap(text: String): Bitmap {
 @Composable
 fun VideosScreen(m: AppModel) {
     val ctx = LocalContext.current
-    val tv = remember { isTv(ctx) }
     if (m.categories.isEmpty()) {
         Text("Crée d'abord des catégories dans « Classer ».", color = Muted); return
     }
@@ -364,8 +368,8 @@ fun VideosScreen(m: AppModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            // Sur TV : lecteur intégré, Retour revient ici. Sur téléphone : appli YouTube.
-            items(m.videos, key = { it.id }) { v -> VideoCard(v) { if (tv) m.playing = v.id else openVideo(ctx, v.id) } }
+            // Lecteur intégré (comme PocketTube) : la vidéo se lit dans MyTubeDesk, Retour revient ici.
+            items(m.videos, key = { it.id }) { v -> VideoCard(v) { m.playing = v.id } }
         }
     }
 }
